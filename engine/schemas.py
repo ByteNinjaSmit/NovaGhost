@@ -5,7 +5,7 @@ Defines domain data structures, position calculation utilities, and output forma
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict
 
 
 class QuestionCategory(str, Enum):
@@ -110,6 +110,7 @@ class StructuredAnswer:
     # Exact value / text
     numerical_value: Optional[str] = None       # e.g., '1250.50'
     full_answer: str = ""                       # Complete answer text as displayed
+    question_text: str = ""                     # Restated problem, for deterministic verification only (never rendered)
     
     # Positioning
     orientation: str = "horizontal"             # 'horizontal', 'vertical', 'grid'

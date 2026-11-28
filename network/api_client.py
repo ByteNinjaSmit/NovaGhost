@@ -18,7 +18,7 @@ from PIL import Image
 
 from config import Config
 from engine.schemas import (
-    StructuredAnswer, MultiQuestionResult, QuestionCategory, AssessmentFormat, compute_positions
+    StructuredAnswer, MultiQuestionResult, QuestionCategory, AssessmentFormat
 )
 from engine.solvers.answer_validator import AnswerValidator
 from engine.screenshot_processor import ScreenshotProcessor
@@ -495,7 +495,8 @@ class ApiClient:
                 ans = self._build_answer_from_dict(q_data, raw_reply)
                 # Deterministic SymPy cross-verification for numerical aptitude
                 if ans.question_category == QuestionCategory.NUMERICAL_APTITUDE and ans.full_answer:
-                    corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(ans.full_answer, ans.numerical_value or ans.full_answer)
+                    problem_text = ans.question_text or ans.full_answer
+                    corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(problem_text, ans.numerical_value or ans.full_answer)
                     if was_corrected:
                         ans.numerical_value = corrected_val
                 validated_ans = AnswerValidator.validate_and_refine(ans, quality_metadata=quality)
@@ -519,7 +520,8 @@ class ApiClient:
         # Deterministic SymPy cross-verification for numerical aptitude
         if ans.question_category == QuestionCategory.NUMERICAL_APTITUDE and ans.full_answer:
             target_val = ans.numerical_value or ans.full_answer
-            corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(ans.full_answer, target_val)
+            problem_text = ans.question_text or ans.full_answer
+            corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(problem_text, target_val)
             if was_corrected:
                 ans.numerical_value = corrected_val
 
@@ -546,6 +548,7 @@ class ApiClient:
             selected_options=d.get("selected_options", []),
             numerical_value=d.get("numerical_value"),
             full_answer=str(d.get("full_answer", "")),
+            question_text=str(d.get("question_text", "")),
             orientation=str(d.get("orientation", "horizontal")),
             position_from_left=d.get("position_from_left"),
             position_from_right=d.get("position_from_right"),
@@ -601,6 +604,7 @@ class ApiClient:
             selected_options=data.get("selected_options") or [],
             numerical_value=str(data["numerical_value"]).strip() if data.get("numerical_value") is not None else None,
             full_answer=str(data.get("full_answer") or data.get("numerical_value") or data.get("option_label") or "").strip(),
+            question_text=str(data.get("question_text") or "").strip(),
             orientation=str(data.get("orientation", "horizontal")),
             position_from_left=data.get("position_from_left"),
             position_from_right=data.get("position_from_right"),

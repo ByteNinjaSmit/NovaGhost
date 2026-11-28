@@ -7,8 +7,6 @@ from engine.schemas import QuestionCategory
 from engine.solvers.numerical_solver import NumericalSolver
 from engine.solvers.data_interpretation_solver import DataInterpretationSolver
 from engine.solvers.figure_series_solver import FigureSeriesSolver
-from engine.solvers.figure_matrix_solver import FigureMatrixSolver
-from engine.solvers.visual_reasoning_solver import VisualReasoningSolver
 from engine.solvers.logical_reasoning_solver import LogicalReasoningSolver
 from engine.solvers.verbal_reasoning_solver import VerbalReasoningSolver
 from engine.solvers.technical_mcq_solver import TechnicalMcqSolver
@@ -39,6 +37,7 @@ MASTER_UNIVERSAL_PROMPT = (
     "REQUIRED JSON RESPONSE SCHEMA:\n"
     "{\n"
     '  "question_category": "numerical_aptitude" | "data_interpretation" | "non_verbal_reasoning" | "logical_reasoning" | "english_verbal" | "technical_knowledge",\n'
+    '  "question_text": "Concise verbatim restatement of the question/problem, including all numbers, so it can be verified deterministically. Empty string if not applicable.",\n'
     '  "subcategory": "string",\n'
     '  "assessment_format": "MCQ" | "MSQ" | "NAT" | "IMAGE_OPTIONS",\n'
     '  "is_image_options": false,\n'
