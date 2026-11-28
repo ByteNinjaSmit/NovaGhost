@@ -6,7 +6,7 @@ Excludes programming implementation or coding tasks.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from engine.schemas import QuestionCategory, AssessmentFormat, StructuredAnswer
 
 logger = logging.getLogger(__name__)

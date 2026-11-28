@@ -6,7 +6,7 @@ Non-Verbal & Visual Reasoning, Logical Reasoning, English/Verbal, and Technical 
 
 import re
 import logging
-from typing import Dict, Any, Tuple, Optional
+from typing import Dict, Tuple
 from engine.schemas import QuestionCategory, AssessmentFormat
 
 logger = logging.getLogger(__name__)

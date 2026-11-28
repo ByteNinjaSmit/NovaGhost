@@ -5,7 +5,7 @@ Embedded Figures, Odd One Out, and Spatial Reasoning.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from engine.schemas import QuestionCategory, AssessmentFormat, StructuredAnswer, compute_positions
 
 logger = logging.getLogger(__name__)

@@ -6,7 +6,6 @@ Ensures deterministic calculation validation and complete preservation of decima
 """
 
 import re
-import math
 import logging
 from typing import Dict, Any, Optional
 from engine.schemas import QuestionCategory, AssessmentFormat, StructuredAnswer

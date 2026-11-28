@@ -4,11 +4,10 @@ Performs non-destructive image enhancement, boundary detection, layout analysis,
 and precise horizontal/vertical/grid option localization using OpenCV and PIL.
 """
 
-import io
 import math
 import logging
-from typing import List, Tuple, Optional, Dict, Any
-from PIL import Image, ImageEnhance, ImageFilter
+from typing import List, Tuple, Dict, Any
+from PIL import Image, ImageEnhance
 
 logger = logging.getLogger(__name__)
 

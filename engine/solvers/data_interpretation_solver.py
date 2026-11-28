@@ -5,9 +5,8 @@ Combined Graphs, and Caselet-based questions.
 Ensures exact extraction of values from legends, axis scales, units, and categories.
 """
 
-import re
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from engine.schemas import QuestionCategory, AssessmentFormat, StructuredAnswer
 
 logger = logging.getLogger(__name__)

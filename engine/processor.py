@@ -8,7 +8,6 @@ import logging
 import threading
 import queue
 import time
-from typing import Optional
 from config import Config
 from engine.detector import InputDetector
 from engine.capture import ScreenCaptureManager

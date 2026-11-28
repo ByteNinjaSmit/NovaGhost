@@ -8,7 +8,7 @@ Ensures zero fabricated options and issues clear clarification requests when nee
 import re
 import logging
 from typing import Dict, Any, Optional
-from engine.schemas import StructuredAnswer, QuestionCategory, AssessmentFormat
+from engine.schemas import StructuredAnswer, AssessmentFormat
 
 logger = logging.getLogger(__name__)
 

@@ -6,7 +6,7 @@ Excludes programming implementation / code writing submissions.
 """
 
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any
 from engine.schemas import QuestionCategory, AssessmentFormat, StructuredAnswer
 
 logger = logging.getLogger(__name__)

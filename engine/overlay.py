@@ -7,7 +7,6 @@ high contrast, copy-to-clipboard, manual close, and clear answer hierarchy.
 import sys
 import logging
 import tkinter as tk
-from tkinter import ttk
 import threading
 from typing import Optional, Any
 from config import Config
@@ -331,7 +330,6 @@ class ModernOverlayWindow:
 
             # Apply robust screen capture exclusion via SetWindowDisplayAffinity
             if not self.config.DISABLE_CAPTURE_PROTECTION:
-                WDA_NONE = 0x00000000
                 WDA_MONITOR = 0x00000001
                 WDA_EXCLUDEFROMCAPTURE = 0x00000011  # Windows 10 2004+ and Windows 11
 

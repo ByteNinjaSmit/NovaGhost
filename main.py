@@ -1,7 +1,6 @@
 import sys
 import os
 import logging
-import traceback
 
 if sys.platform == "win32" and os.getenv("HIDE_CONSOLE", "true").lower() == "true":
     try:

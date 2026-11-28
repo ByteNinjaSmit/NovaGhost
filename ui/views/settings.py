@@ -1,8 +1,7 @@
 import logging
 import threading
-import tkinter.messagebox as messagebox
 import customtkinter as ctk
-from typing import Callable, Optional
+from typing import Callable
 
 from config import config
 

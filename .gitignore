@@ -53,6 +53,9 @@ desktop.ini
 *.backup
 coverage/
 
+# ── Local dev / marketing artifacts (not part of the app) ───────────────────────
+novaghost_meme_text_*.png
+
 # ── Claude Code ─────────────────────────────────────────────────────────────────
 .claude/
 .claude_cache/

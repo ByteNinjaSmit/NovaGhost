@@ -1,13 +1,10 @@
-import os
 import sys
 import platform
-import shutil
 import ctypes
 import logging
 import traceback
 from pathlib import Path
 from datetime import datetime
-from typing import Optional, List
 from dataclasses import dataclass, field
 from config import config
 from utils.log import log_exception
@@ -298,7 +295,7 @@ class DiagnosticsService:
                     lines.append(f"  Function:  {p.function}")
                 lines.append(f"  Error:     {p.error or p.message}")
                 if p.traceback_str and p.traceback_str.strip() not in ["", "NoneType: None"]:
-                    lines.append(f"  Traceback:")
+                    lines.append("  Traceback:")
                     for tb_line in p.traceback_str.strip().split("\n"):
                         lines.append(f"    {tb_line}")
                 lines.append("")

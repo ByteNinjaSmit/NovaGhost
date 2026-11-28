@@ -1,8 +1,6 @@
 import threading
-import tkinter as tk
 import customtkinter as ctk
-from typing import Optional, Callable
-from pathlib import Path
+from typing import Optional
 import os
 
 from config import config

@@ -4,7 +4,6 @@ Computes 128-bit perceptual image hashes (dHash + aHash) and serves cached resul
 in <10ms for identical or near-identical question captures.
 """
 
-import os
 import json
 import time
 import logging

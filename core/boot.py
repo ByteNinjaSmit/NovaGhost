@@ -1,6 +1,5 @@
 import logging
 import time
-from datetime import datetime
 from typing import Optional, List, Dict
 from utils.log import log_exception, add_recent_event
 

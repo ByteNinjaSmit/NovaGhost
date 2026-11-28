@@ -7,11 +7,10 @@ and arithmetic verification to eliminate numerical hallucinations.
 import re
 import math
 import logging
-from typing import Optional, Union, List, Tuple, Dict, Any
+from typing import Optional, List, Tuple
 
 try:
-    import sympy as sp
-    from sympy import Symbol, Eq, solve, sympify, Rational, N
+    from sympy import Symbol, Eq, solve, sympify, N
     HAS_SYMPY = True
 except ImportError:
     HAS_SYMPY = False
