@@ -29,6 +29,14 @@ from network.prompt_engine import PromptEngine
 
 logger = logging.getLogger(__name__)
 
+# Generation tuning shared across every provider:
+# - temperature 0.0 -> deterministic extraction and stable numeric answers
+#   (aptitude solving wants reproducibility, not creativity).
+# - 1536 output tokens -> headroom so multi-question JSON is never truncated
+#   mid-object (a truncated reply fails JSON parsing and wastes the call).
+GEN_TEMPERATURE = 0.0
+GEN_MAX_TOKENS = 1536
+
 
 def image_to_base64(image: Image.Image, format: str = "PNG") -> str:
     buffered = io.BytesIO()
@@ -146,8 +154,8 @@ class GeminiVisionProvider(VisionProvider):
                     }
                 ],
                 "generationConfig": {
-                    "maxOutputTokens": 1024,
-                    "temperature": 0.1
+                    "maxOutputTokens": GEN_MAX_TOKENS,
+                    "temperature": GEN_TEMPERATURE
                 }
             }
             headers = {"Content-Type": "application/json"}
@@ -190,8 +198,8 @@ class OpenAiVisionProvider(VisionProvider):
                         ]
                     }
                 ],
-                "max_tokens": 1024,
-                "temperature": 0.1
+                "max_tokens": GEN_MAX_TOKENS,
+                "temperature": GEN_TEMPERATURE
             }
             headers = {
                 "Authorization": f"Bearer {api_key}",
@@ -233,8 +241,8 @@ class OpenRouterVisionProvider(VisionProvider):
                         ]
                     }
                 ],
-                "max_tokens": 1024,
-                "temperature": 0.1
+                "max_tokens": GEN_MAX_TOKENS,
+                "temperature": GEN_TEMPERATURE
             }
             headers = {
                 "Authorization": f"Bearer {api_key}",
@@ -363,7 +371,7 @@ class OllamaVisionProvider(VisionProvider):
                     "images": [b64_data]
                 }],
                 "stream": False,
-                "options": {"temperature": 0.1, "num_predict": 1024}
+                "options": {"temperature": GEN_TEMPERATURE, "num_predict": GEN_MAX_TOKENS}
             }
             r = requests.post(f"{base_url}/api/chat", json=payload, timeout=timeout)
             if r.status_code == 200:
