@@ -451,13 +451,16 @@ class ApiClient:
             provider = self.providers.get(provider_name)
             if provider:
                 logger.info(f"Querying primary provider '{provider_name}' model '{model}'")
-                for attempt in range(2):
+                max_attempts = 3
+                for attempt in range(max_attempts):
                     raw_reply = provider.analyze_image(
                         enhanced_image, api_key, model, self.config.API_TIMEOUT, prompt=custom_prompt
                     )
                     if raw_reply:
                         break
-                    time.sleep(0.5)
+                    if attempt < max_attempts - 1:
+                        # Exponential backoff: 0.5s, 1.0s
+                        time.sleep(0.5 * (2 ** attempt))
                 if not raw_reply:
                     detail = getattr(provider, "_last_error", "")
                     errors.append(detail if detail else f"{provider_name}/{model} failed")
@@ -493,12 +496,7 @@ class ApiClient:
             sub_q_list = []
             for q_data in parsed_json["questions"]:
                 ans = self._build_answer_from_dict(q_data, raw_reply)
-                # Deterministic SymPy cross-verification for numerical aptitude
-                if ans.question_category == QuestionCategory.NUMERICAL_APTITUDE and ans.full_answer:
-                    problem_text = ans.question_text or ans.full_answer
-                    corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(problem_text, ans.numerical_value or ans.full_answer)
-                    if was_corrected:
-                        ans.numerical_value = corrected_val
+                self._apply_sympy_correction(ans)
                 validated_ans = AnswerValidator.validate_and_refine(ans, quality_metadata=quality)
                 sub_q_list.append(validated_ans)
 
@@ -517,13 +515,7 @@ class ApiClient:
             logger.warning("Model did not return JSON — falling back to text parsing.")
             ans = parse_fallback_text(raw_reply)
 
-        # Deterministic SymPy cross-verification for numerical aptitude
-        if ans.question_category == QuestionCategory.NUMERICAL_APTITUDE and ans.full_answer:
-            target_val = ans.numerical_value or ans.full_answer
-            problem_text = ans.question_text or ans.full_answer
-            corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(problem_text, target_val)
-            if was_corrected:
-                ans.numerical_value = corrected_val
+        self._apply_sympy_correction(ans)
 
         # Validate and refine answer
         validated_ans = AnswerValidator.validate_and_refine(ans, quality_metadata=quality)
@@ -566,6 +558,24 @@ class ApiClient:
 
     def query(self, image: Image.Image) -> Optional[str]:
         return self.query_image(image)
+
+    def _apply_sympy_correction(self, ans: StructuredAnswer) -> None:
+        """
+        Deterministic SymPy cross-check for numerical aptitude answers.
+        Overrides the model's value ONLY when a deterministic relationship is
+        detected in the question text AND it yields a value that differs from
+        what the model returned — and logs every such override. The model's
+        answer is left untouched in all other cases, so a correct answer is
+        never silently replaced by a guess.
+        """
+        if ans.question_category != QuestionCategory.NUMERICAL_APTITUDE or not ans.full_answer:
+            return
+        current = ans.numerical_value or ans.full_answer
+        problem_text = ans.question_text or ans.full_answer
+        corrected_val, was_corrected = SymPyMathEngine.verify_and_correct(problem_text, current)
+        if was_corrected and corrected_val and str(corrected_val).strip() != str(current).strip():
+            logger.info(f"SymPy deterministic override: '{current}' -> '{corrected_val}'")
+            ans.numerical_value = corrected_val
 
     def _build_answer_from_dict(self, data: Dict[str, Any], raw_text: str) -> StructuredAnswer:
         from engine.schemas import QuestionCategory, AssessmentFormat

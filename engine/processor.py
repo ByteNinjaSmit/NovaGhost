@@ -34,6 +34,7 @@ class PipelineManager:
         self.injection = OverlayController(config, parent=parent)
         self.task_queue = queue.Queue()
         self.processing = False
+        self._state_lock = threading.Lock()
         self.running = True
         self._last_request_time: float = 0.0
         self._request_cooldown: float = 1.5  # Responsive cooldown
@@ -41,13 +42,26 @@ class PipelineManager:
             VisibilityController.hide_console()
             VisibilityController.hide_from_taskbar()
 
+    def _is_processing(self) -> bool:
+        with self._state_lock:
+            return self.processing
+
     def _process_pipeline(self) -> None:
         while self.running:
             try:
                 self.task_queue.get(timeout=1)
+            except queue.Empty:
+                continue
+
+            # Atomically claim the pipeline; drop this trigger if a run is active.
+            with self._state_lock:
                 if self.processing:
                     continue
                 self.processing = True
+
+            # From here the flag is owned by this iteration; the finally block
+            # guarantees it is always cleared, even on display/capture errors.
+            try:
                 self._last_request_time = time.time()
                 add_recent_event("Pipeline trigger received")
 
@@ -57,7 +71,6 @@ class PipelineManager:
                 screenshot = self.capture_manager.capture_screen()
                 if not screenshot:
                     self.injection.display_response("SCREENSHOT FAILED\n\nREQUEST: Try capturing the region again.")
-                    self.processing = False
                     continue
 
                 add_recent_event("Screen region captured")
@@ -67,29 +80,27 @@ class PipelineManager:
                 if not response_text:
                     err = getattr(self.api_handler, "_last_error", "") or "Check API key or network connection"
                     self.injection.display_response(f"API Error:\n\n{err}")
-                    self.processing = False
                     continue
 
                 add_recent_event(f"Query returned formatted answer: {len(response_text)} chars")
                 self.injection.display_response(response_text, multi_res=structured_ans)
-                self.processing = False
 
-            except queue.Empty:
-                continue
             except Exception as e:
                 log_exception(logger, "PipelineManager", "_process_pipeline", e)
                 self.injection.display_response(f"System Error:\n\n{e}")
-                self.processing = False
+            finally:
+                with self._state_lock:
+                    self.processing = False
 
     def trigger_manual_analysis(self) -> None:
         """Allows direct programmatic or hotkey-based trigger without mouse triple-tap."""
-        if not self.processing:
+        if not self._is_processing():
             add_recent_event("Manual trigger requested")
             self.task_queue.put(True)
 
     def _on_gesture_detected(self) -> None:
         now = time.time()
-        if self.processing:
+        if self._is_processing():
             return
         elapsed = now - self._last_request_time
         if elapsed < self._request_cooldown:
