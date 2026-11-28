@@ -27,9 +27,14 @@ class Config:
 
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     
-    # Fallback configuration
+    # Fallback configuration.
+    # Default fallback stays on Gemini (same GEMINI_API_KEY as primary) using a
+    # fuller model than the lite primary — no extra key required and no provider
+    # mismatch. "gemini-3.5-flash" is a Gemini model id, so the provider must be
+    # "gemini"; routing it through OpenRouter would need a namespaced id
+    # (e.g. "google/gemini-2.0-flash-001") and 404s otherwise.
     FALLBACK_ENABLED: bool = True
-    FALLBACK_PROVIDER: str = "openrouter"
+    FALLBACK_PROVIDER: str = "gemini"
     FALLBACK_MODEL: str = "gemini-3.5-flash"
     
     TRIPLE_TAP_WINDOW: float = float(os.getenv("TRIPLE_TAP_WINDOW", "0.5"))
@@ -137,11 +142,34 @@ class Config:
             return bool(self.get_api_key(self.FALLBACK_PROVIDER))
         return False
 
+    @staticmethod
+    def _model_provider_mismatch(provider: str, model: str) -> bool:
+        """
+        Heuristic: a bare (non-namespaced) vendor model id sent to OpenRouter is
+        almost always wrong — OpenRouter expects 'vendor/model' ids and 404s on a
+        bare one. Returns True when the pairing looks inconsistent.
+        """
+        if not model:
+            return False
+        if provider.lower() == "openrouter" and "/" not in model:
+            return True
+        return False
+
     def validate(self) -> bool:
         if not self.has_primary_key():
             raise ValueError(
                 f"No API key configured for the active visual analysis provider '{self.ACTIVE_PROVIDER}'. "
                 "Configure it in settings."
+            )
+        if self._model_provider_mismatch(self.ACTIVE_PROVIDER, self.ACTIVE_MODEL):
+            logger.warning(
+                f"Model '{self.ACTIVE_MODEL}' looks inconsistent with provider "
+                f"'{self.ACTIVE_PROVIDER}' (OpenRouter expects a 'vendor/model' id)."
+            )
+        if self.FALLBACK_ENABLED and self._model_provider_mismatch(self.FALLBACK_PROVIDER, self.FALLBACK_MODEL):
+            logger.warning(
+                f"Fallback model '{self.FALLBACK_MODEL}' looks inconsistent with fallback provider "
+                f"'{self.FALLBACK_PROVIDER}' (OpenRouter expects a 'vendor/model' id)."
             )
         return True
 
