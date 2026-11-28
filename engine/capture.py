@@ -85,10 +85,16 @@ class ScreenCaptureManager:
             if self.config.CROP_BOX:
                 if self.is_crop_box_valid(self.config.CROP_BOX):
                     return ImageGrab.grab(bbox=self.config.CROP_BOX, all_screens=True)
-                else:
-                    self.request_screen_selection()
-                    if self.config.CROP_BOX and self.is_crop_box_valid(self.config.CROP_BOX):
-                        return ImageGrab.grab(bbox=self.config.CROP_BOX, all_screens=True)
+                # Stored crop box no longer fits the current screen layout.
+                # capture_screen runs on the pipeline worker thread, so we must
+                # NOT build a Tk selection window here — Tkinter is not
+                # thread-safe and doing so crashes/hangs the process. Fall back
+                # to a full-screen grab; the user can reselect the region from
+                # the dashboard (main thread) at their convenience.
+                logger.warning(
+                    "Saved capture region is invalid for the current display; "
+                    "falling back to full-screen capture. Reselect the region from the dashboard."
+                )
             return ImageGrab.grab(all_screens=True)
         except Exception as e:
             logger.error(f"Capture failed: {e}")
