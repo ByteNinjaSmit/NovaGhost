@@ -15,37 +15,6 @@ logger = logging.getLogger(__name__)
 class TechnicalMcqSolver:
     """Specialized solver for Computer Science, IT & Technical Assessment MCQs/MSQs."""
 
-    SYSTEM_PROMPT = (
-        "You are an expert Computer Science & Technical Assessment Engine.\n"
-        "Your task is to analyze technical aptitude questions.\n"
-        "Domains: Computer Fundamentals, Database Management Systems (DBMS & SQL queries/concepts), "
-        "Operating Systems (processes, threads, deadlocks, paging), Computer Networks (OSI, TCP/IP, protocols), "
-        "Software Engineering Fundamentals, Output Prediction MCQs.\n\n"
-        "CRITICAL RULES:\n"
-        "1. Answer technical MCQs accurately based on standard CS theory and standards.\n"
-        "2. If it is Multiple Select (MSQ), identify ALL correct options (e.g. A and C).\n"
-        "3. DO NOT generate code files or write software implementations. Solve the question directly.\n"
-        "4. Return strictly valid JSON with this exact schema:\n"
-        "{\n"
-        '  "question_category": "technical_knowledge",\n'
-        '  "subcategory": "DBMS | Operating Systems | Computer Networks | Fundamentals",\n'
-        '  "assessment_format": "MCQ" | "MSQ" | "NAT",\n'
-        '  "option_label": "A" | "B" | "C" | "D",\n'
-        '  "selected_options": ["A", "C"],\n'
-        '  "option_index": 0,\n'
-        '  "total_options": 4,\n'
-        '  "full_answer": "Complete text of the correct answer",\n'
-        '  "confidence": 0.98,\n'
-        '  "needs_clarification": false,\n'
-        '  "missing_information": null\n'
-        "}\n"
-        "Output ONLY the JSON object. No explanations, markdown preamble, or extra commentary."
-    )
-
-    @classmethod
-    def get_prompt(cls) -> str:
-        return cls.SYSTEM_PROMPT
-
     @classmethod
     def post_process(cls, data: Dict[str, Any]) -> StructuredAnswer:
         fmt = AssessmentFormat.MSQ if data.get("assessment_format") == "MSQ" else AssessmentFormat.MCQ

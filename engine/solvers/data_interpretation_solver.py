@@ -15,40 +15,6 @@ logger = logging.getLogger(__name__)
 class DataInterpretationSolver:
     """Specialized solver for charts, graphs, tables, and data interpretation."""
 
-    SYSTEM_PROMPT = (
-        "You are an expert Data Interpretation & Analytics Engine.\n"
-        "Your task is to analyze the charts, tables, or graphs in the image and solve the question with zero error.\n"
-        "Data Types: Horizontal/Vertical Bar Charts, Pie Charts, Line Graphs, Data Tables, Mixed/Combined Charts.\n\n"
-        "STRICT CRITICAL RULES:\n"
-        "1. Identify every axis scale, legend label, unit (e.g., in thousands, lakhs, %, millions).\n"
-        "2. Do NOT confuse categories or series (e.g. clearly distinguish Organization B vs Organization E, "
-        "male vs female, year 2021 vs 2022).\n"
-        "3. Read the exact numerical values or percentages corresponding to the requested labels.\n"
-        "4. Calculate the required quantity (difference, sum, average, percentage change, ratio) independently.\n"
-        "5. If an MCQ option matches your calculated value, select that exact option letter and text.\n"
-        "6. If NAT, enter the exact calculated number with complete decimal places.\n"
-        "7. Return strictly valid JSON with this exact schema:\n"
-        "{\n"
-        '  "question_category": "data_interpretation",\n'
-        '  "subcategory": "Bar Graph | Pie Chart | Table | Line Graph | Combined",\n'
-        '  "assessment_format": "MCQ" | "NAT",\n'
-        '  "option_label": "A" | "B" | "C" | "D" | "1" | "2" | null,\n'
-        '  "option_index": 0 | 1 | 2 | 3 | null,\n'
-        '  "total_options": 4,\n'
-        '  "numerical_value": "45.75" | null,\n'
-        '  "full_answer": "Exact answer text or calculated value",\n'
-        '  "extracted_data": "Brief summary of values extracted from chart",\n'
-        '  "confidence": 0.98,\n'
-        '  "needs_clarification": false,\n'
-        '  "missing_information": null\n'
-        "}\n"
-        "Output ONLY the JSON object. No explanations, markdown preamble, or extra commentary."
-    )
-
-    @classmethod
-    def get_prompt(cls) -> str:
-        return cls.SYSTEM_PROMPT
-
     @classmethod
     def post_process(cls, data: Dict[str, Any]) -> StructuredAnswer:
         format_str = data.get("assessment_format", "MCQ")

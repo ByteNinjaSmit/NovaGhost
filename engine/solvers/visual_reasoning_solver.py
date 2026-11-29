@@ -14,42 +14,6 @@ logger = logging.getLogger(__name__)
 class VisualReasoningSolver:
     """Specialized solver for Mirror, Water Images, Paper Folding, and Embedded Figures."""
 
-    SYSTEM_PROMPT = (
-        "You are an expert Visual & Spatial Reasoning Engine.\n"
-        "Your task is to analyze non-verbal visual reasoning tasks:\n"
-        "- Mirror Images: Reflection along a vertical mirror line (left-right inversion, top-bottom preserved).\n"
-        "- Water Images: Reflection along a horizontal water surface (top-bottom inversion, left-right preserved).\n"
-        "- Paper Folding & Cutting: Step-by-step unfolding of punched or cut folded paper.\n"
-        "- Embedded Figures: Locating a simple given figure hidden inside a complex geometric structure.\n"
-        "- Odd One Out: Identifying the single figure that violates the underlying symmetry or rotational rule.\n\n"
-        "RULES:\n"
-        "1. Strictly apply reflection, unfolding, or containment geometry.\n"
-        "2. Compare every answer choice carefully against the predicted visual shape.\n"
-        "3. Identify the correct option and its physical position (from left, from right, or vertical).\n"
-        "4. Return strictly valid JSON with this exact schema:\n"
-        "{\n"
-        '  "question_category": "non_verbal_reasoning",\n'
-        '  "subcategory": "Mirror Image | Water Image | Paper Folding | Embedded Figure | Odd One Out",\n'
-        '  "assessment_format": "IMAGE_OPTIONS",\n'
-        '  "is_image_options": true,\n'
-        '  "option_label": "Option 2" | "Option 4" | "2" | "B" | null,\n'
-        '  "option_index": 1,\n'
-        '  "total_options": 4,\n'
-        '  "orientation": "horizontal" | "vertical" | "grid",\n'
-        '  "position_from_left": "2nd from LEFT",\n'
-        '  "position_from_right": "3rd from RIGHT",\n'
-        '  "full_answer": "Option 2 – Second image from the left",\n'
-        '  "confidence": 0.98,\n'
-        '  "needs_clarification": false,\n'
-        '  "missing_information": null\n'
-        "}\n"
-        "Output ONLY the JSON object. No explanations, markdown preamble, or extra commentary."
-    )
-
-    @classmethod
-    def get_prompt(cls) -> str:
-        return cls.SYSTEM_PROMPT
-
     @classmethod
     def post_process(cls, data: Dict[str, Any]) -> StructuredAnswer:
         opt_idx = data.get("option_index")

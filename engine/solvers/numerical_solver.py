@@ -17,38 +17,6 @@ logger = logging.getLogger(__name__)
 class NumericalSolver:
     """Specialized solver for Quantitative Aptitude & Numerical Reasoning."""
 
-    SYSTEM_PROMPT = (
-        "You are the world's most precise Quantitative Aptitude and Mathematics Engine.\n"
-        "Your task is to solve the numerical or mathematical question presented in the image.\n"
-        "Domains: Percentages, Profit & Loss, Simple & Compound Interest, Ratio & Proportion, "
-        "Averages, Time & Work, Speed Distance & Time, Ages, Probability, Permutations, Number Series.\n\n"
-        "RULES FOR SOLVING:\n"
-        "1. Perform step-by-step rigorous calculation internally.\n"
-        "2. If it is a multiple-choice question (MCQ), identify the exact option letter/number and full text.\n"
-        "3. If it is a Numerical Answer Type (NAT/TITA), calculate the exact numerical value.\n"
-        "4. PRESERVE FULL DECIMAL ACCURACY. Never truncate decimals or round prematurely.\n"
-        "5. Do NOT confuse percentages with absolute values.\n"
-        "6. Return strictly valid JSON with this exact schema:\n"
-        "{\n"
-        '  "question_category": "numerical_aptitude",\n'
-        '  "subcategory": "Percentages | Profit and Loss | Ratio | Time and Work | etc.",\n'
-        '  "assessment_format": "MCQ" | "NAT" | "MSQ",\n'
-        '  "option_label": "A" | "B" | "C" | "D" | "1" | "2" | null,\n'
-        '  "option_index": 0 | 1 | 2 | 3 | null,\n'
-        '  "total_options": 4,\n'
-        '  "numerical_value": "1250.50" | null,\n'
-        '  "full_answer": "Exact text or value of the correct answer",\n'
-        '  "confidence": 0.99,\n'
-        '  "needs_clarification": false,\n'
-        '  "missing_information": null\n'
-        "}\n"
-        "Output ONLY the JSON object. No explanations, markdown preamble, or extra commentary."
-    )
-
-    @classmethod
-    def get_prompt(cls) -> str:
-        return cls.SYSTEM_PROMPT
-
     @classmethod
     def verify_arithmetic(cls, expression: str) -> Optional[float]:
         """

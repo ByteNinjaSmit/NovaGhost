@@ -3,14 +3,6 @@ NovaGhost — Prompt Construction & Dispatch Engine.
 Constructs domain-specific, structured visual intelligence prompts with strict JSON contracts.
 """
 
-from engine.schemas import QuestionCategory
-from engine.solvers.numerical_solver import NumericalSolver
-from engine.solvers.data_interpretation_solver import DataInterpretationSolver
-from engine.solvers.figure_series_solver import FigureSeriesSolver
-from engine.solvers.logical_reasoning_solver import LogicalReasoningSolver
-from engine.solvers.verbal_reasoning_solver import VerbalReasoningSolver
-from engine.solvers.technical_mcq_solver import TechnicalMcqSolver
-
 MASTER_UNIVERSAL_PROMPT = (
     "You are NovaGhost, an elite Visual Intelligence & Aptitude solver.\n"
     "Examine the image, read EVERYTHING exactly as shown (numbers, labels, axis scales, units, "
@@ -69,22 +61,6 @@ MASTER_UNIVERSAL_PROMPT = (
 
 class PromptEngine:
     """Manages prompt selection and generation."""
-
-    @classmethod
-    def get_prompt_for_category(cls, category: QuestionCategory) -> str:
-        if category == QuestionCategory.NUMERICAL_APTITUDE:
-            return NumericalSolver.get_prompt()
-        if category == QuestionCategory.DATA_INTERPRETATION:
-            return DataInterpretationSolver.get_prompt()
-        if category == QuestionCategory.NON_VERBAL_REASONING:
-            return FigureSeriesSolver.get_prompt()
-        if category == QuestionCategory.LOGICAL_REASONING:
-            return LogicalReasoningSolver.get_prompt()
-        if category == QuestionCategory.ENGLISH_VERBAL:
-            return VerbalReasoningSolver.get_prompt()
-        if category == QuestionCategory.TECHNICAL_KNOWLEDGE:
-            return TechnicalMcqSolver.get_prompt()
-        return MASTER_UNIVERSAL_PROMPT
 
     @classmethod
     def get_universal_prompt(cls, visual_features_summary: str = None) -> str:
