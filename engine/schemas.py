@@ -264,3 +264,15 @@ class MultiQuestionResult:
         separator = "\n\n" + ("─" * 32) + "\n\n"
         return separator.join(blocks)
 
+
+@dataclass
+class CodeAnswer:
+    """A complete code solution for a DSA problem."""
+    language: str = ""
+    code: str = ""
+    needs_clarification: bool = False
+    missing_information: Optional[str] = None
+
+    def to_display(self) -> str:
+        """Returns the raw code only."""
+        return self.code

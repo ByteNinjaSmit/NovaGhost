@@ -11,9 +11,16 @@ except ImportError:
     logger.warning("pynput not installed — global hotkey listener disabled until pynput is installed.")
 
 class GlobalHotkeyManager:
-    def __init__(self, shortcut: str, callback: callable):
-        self.shortcut = shortcut
-        self.callback = callback
+    def __init__(self, shortcut, callback: callable = None):
+        """`shortcut` is a single shortcut string (with `callback`) or a {shortcut: callback} dict."""
+        if isinstance(shortcut, dict):
+            self.bindings = dict(shortcut)
+            self.shortcut = ", ".join(self.bindings)
+            self.callback = None
+        else:
+            self.bindings = {shortcut: callback}
+            self.shortcut = shortcut
+            self.callback = callback
         self.hotkey_listener = None
 
     def is_alive(self) -> bool:
@@ -24,37 +31,29 @@ class GlobalHotkeyManager:
         if not HAS_PYNPUT or not keyboard:
             logger.warning("Cannot start hotkey listener: pynput is not installed.")
             return
-        pynput_shortcut = self._to_pynput(self.shortcut)
         hotkey_dict = {}
-        hotkey_dict[pynput_shortcut] = self.callback
-        if "<shift>" in pynput_shortcut:
-            parts = pynput_shortcut.split('+')
-            alt_parts = []
-            for part in parts:
-                if len(part) == 1 and part.isalpha():
-                    alt_parts.append(part.upper())
-                else:
-                    alt_parts.append(part)
-            alt_shortcut = '+'.join(alt_parts)
-            if alt_shortcut != pynput_shortcut:
-                hotkey_dict[alt_shortcut] = self.callback
-        else:
-            parts = pynput_shortcut.split('+')
-            alt_parts = []
-            for part in parts:
-                if len(part) == 1 and part.isalpha():
-                    alt_parts.append(part.lower())
-                else:
-                    alt_parts.append(part)
-            alt_shortcut = '+'.join(alt_parts)
-            if alt_shortcut != pynput_shortcut:
-                hotkey_dict[alt_shortcut] = self.callback
+        for shortcut, callback in self.bindings.items():
+            if shortcut and callback:
+                hotkey_dict.update(self._expand(shortcut, callback))
         try:
             self.hotkey_listener = keyboard.GlobalHotKeys(hotkey_dict)
             self.hotkey_listener.start()
             logger.info(f"Global hotkey listener started for shortcut: {self.shortcut}")
         except Exception as e:
             logger.error(f"Failed to start global hotkey listener for shortcut '{self.shortcut}': {e}")
+
+    def _expand(self, shortcut: str, callback: callable) -> dict:
+        """Maps a shortcut to pynput form, adding the opposite-case letter variant."""
+        pynput_shortcut = self._to_pynput(shortcut)
+        convert = str.upper if "<shift>" in pynput_shortcut else str.lower
+        alt_shortcut = '+'.join(
+            convert(p) if len(p) == 1 and p.isalpha() else p
+            for p in pynput_shortcut.split('+')
+        )
+        result = {pynput_shortcut: callback}
+        if alt_shortcut != pynput_shortcut:
+            result[alt_shortcut] = callback
+        return result
 
     def stop(self):
         if self.hotkey_listener:
@@ -67,6 +66,7 @@ class GlobalHotkeyManager:
 
     def update_shortcut(self, new_shortcut: str):
         self.shortcut = new_shortcut
+        self.bindings = {new_shortcut: self.callback}
         self.start()
 
     def _to_pynput(self, shortcut_str: str) -> str:

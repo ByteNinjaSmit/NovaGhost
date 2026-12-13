@@ -107,6 +107,7 @@ from ui.tray import StealthTray
 _engine_instance = None
 _tray_icon = None
 _hotkey_manager = None
+_code_hotkey_manager = None
 
 def on_ready():
     logger.info("Application ready: local session established.")
@@ -171,6 +172,7 @@ def on_start_engine():
         from engine.processor import StealthSystem
         _engine_instance = StealthSystem(config, parent=app_window)
         _engine_instance.start()
+        _start_code_hotkeys()
         logger.info("Scanning engine started.")
         add_recent_event("Scanning engine started")
         app_window.after(150, lambda: app_window.withdraw())
@@ -182,6 +184,7 @@ def on_start_engine():
 
 def on_stop_engine():
     global _engine_instance
+    _stop_code_hotkeys()
     if _engine_instance:
         try:
             _engine_instance.shutdown()
@@ -220,6 +223,36 @@ def _stop_hotkey():
         except Exception:
             pass
         _hotkey_manager = None
+
+def _start_code_hotkeys():
+    """Registers DSA code-overlay hotkeys bound to the running engine."""
+    global _code_hotkey_manager
+    _stop_code_hotkeys()
+    engine = _engine_instance
+    if engine is None:
+        return
+    bindings = {}
+    if config.CODE_HIDE_SHORTCUT:
+        bindings[config.CODE_HIDE_SHORTCUT] = engine.toggle_code_overlay
+    if config.CODE_CLEAR_SHORTCUT:
+        bindings[config.CODE_CLEAR_SHORTCUT] = engine.clear_code_overlay
+    if not bindings:
+        return
+    try:
+        from utils.keys import GlobalHotkeyManager
+        _code_hotkey_manager = GlobalHotkeyManager(bindings)
+        _code_hotkey_manager.start()
+    except Exception as e:
+        logger.warning(f"Code overlay hotkey registration failed: {e}")
+
+def _stop_code_hotkeys():
+    global _code_hotkey_manager
+    if _code_hotkey_manager:
+        try:
+            _code_hotkey_manager.stop()
+        except Exception:
+            pass
+        _code_hotkey_manager = None
 
 def on_shortcut_changed(new_shortcut: str):
     config.GLOBAL_SHORTCUT = new_shortcut

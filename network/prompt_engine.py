@@ -59,6 +59,25 @@ MASTER_UNIVERSAL_PROMPT = (
 )
 
 
+DSA_CODE_PROMPT = (
+    "You are an expert competitive programmer. The {n} image(s) provided are parts of ONE "
+    "coding problem, ordered top-to-bottom; concatenate them into a single problem statement.\n\n"
+    "LANGUAGE: Infer the required programming language from an explicit statement, the visible "
+    "starter-code signature, or a platform hint. If it is ambiguous, use {lang}.\n\n"
+    "SOLUTION: Write a complete, correct, runnable solution that matches any required function/class "
+    "signature exactly, handles edge cases, and meets the stated constraints with an efficient algorithm.\n\n"
+    "OUTPUT: Output ONLY a single JSON object in exactly this shape:\n"
+    "{{\n"
+    '  "language": "<lang>",\n'
+    '  "code": "<complete runnable solution matching any required signature>",\n'
+    '  "needs_clarification": false,\n'
+    '  "missing_information": null\n'
+    "}}\n\n"
+    "No markdown fences, no prose, no comments outside the code. If the problem is unreadable, set "
+    'needs_clarification to true, put the reason in missing_information, and leave code empty.'
+)
+
+
 class PromptEngine:
     """Manages prompt selection and generation."""
 
@@ -71,3 +90,7 @@ class PromptEngine:
                 "Use these geometric ground-truth measurements to verify your answer choices."
             )
         return prompt
+
+    @classmethod
+    def get_dsa_prompt(cls, num_images: int, default_language: str) -> str:
+        return DSA_CODE_PROMPT.format(n=num_images, lang=default_language)

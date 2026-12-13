@@ -375,6 +375,52 @@ class PreferencesView(ctk.CTkFrame):
         self._ent_shortcut.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
         row += 1
 
+        # DSA default language
+        ctk.CTkLabel(
+            self._grid,
+            text="Default DSA Language (fallback):",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        self._ent_dsa_lang = ctk.CTkEntry(
+            self._grid, font=ctk.CTkFont(family="Consolas"),
+            placeholder_text="e.g. python, cpp, java",
+            fg_color=_COLORS["bg"], border_color=_COLORS["border"], height=32, corner_radius=8
+        )
+        self._ent_dsa_lang.insert(0, config.DEFAULT_DSA_LANGUAGE)
+        self._ent_dsa_lang.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        row += 1
+
+        # Code overlay hide/recall shortcut
+        ctk.CTkLabel(
+            self._grid,
+            text="Code Overlay Hide/Recall Shortcut:",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        self._ent_code_hide = ctk.CTkEntry(
+            self._grid, font=ctk.CTkFont(family="Consolas"),
+            fg_color=_COLORS["bg"], border_color=_COLORS["border"], height=32, corner_radius=8
+        )
+        self._ent_code_hide.insert(0, config.CODE_HIDE_SHORTCUT)
+        self._ent_code_hide.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        row += 1
+
+        # Code overlay clear shortcut
+        ctk.CTkLabel(
+            self._grid,
+            text="Code Overlay Clear Shortcut:",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        self._ent_code_clear = ctk.CTkEntry(
+            self._grid, font=ctk.CTkFont(family="Consolas"),
+            fg_color=_COLORS["bg"], border_color=_COLORS["border"], height=32, corner_radius=8
+        )
+        self._ent_code_clear.insert(0, config.CODE_CLEAR_SHORTCUT)
+        self._ent_code_clear.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        row += 1
+
         # Coordinates setting
         ctk.CTkLabel(
             self._grid,
@@ -491,27 +537,47 @@ class PreferencesView(ctk.CTkFrame):
         color = _COLORS["fail"] if is_error else _COLORS["pass"]
         self._lbl_status.configure(text=text, text_color=color)
 
+    @staticmethod
+    def _shortcut_error(shortcut: str) -> str:
+        """Returns a human error string if the shortcut is invalid, else ''."""
+        if not shortcut:
+            return "Shortcut cannot be empty."
+        parts = [p.strip().lower() for p in shortcut.split('+') if p.strip()]
+        if len(parts) < 2:
+            return "Shortcut must contain at least one modifier key (Ctrl, Shift, or Alt)."
+        modifiers = {'ctrl', 'shift', 'alt'}
+        if not any(p in modifiers for p in parts):
+            return "Shortcut must include at least one modifier key (Ctrl, Shift, or Alt)."
+        non_modifiers = [p for p in parts if p not in modifiers]
+        if len(non_modifiers) == 0:
+            return "Shortcut must end with a non-modifier key (e.g. S, K, F1)."
+        if len(non_modifiers) > 1:
+            return "Shortcut can only have one non-modifier key."
+        return ""
+
     def _save_preferences(self) -> None:
         try:
             shortcut = self._ent_shortcut.get().strip()
-            if not shortcut:
-                self._set_status("Shortcut keybind cannot be empty.")
+            err = self._shortcut_error(shortcut)
+            if err:
+                self._set_status(f"Global shortcut: {err}")
                 return
-            parts = [p.strip().lower() for p in shortcut.split('+') if p.strip()]
-            if len(parts) < 2:
-                self._set_status("Shortcut must contain at least one modifier key (Ctrl, Shift, or Alt).")
+
+            code_hide = self._ent_code_hide.get().strip()
+            err = self._shortcut_error(code_hide)
+            if err:
+                self._set_status(f"Code hide/recall shortcut: {err}")
                 return
-            modifiers = {'ctrl', 'shift', 'alt'}
-            has_modifier = any(part in modifiers for part in parts)
-            if not has_modifier:
-                self._set_status("Shortcut must include at least one modifier key (Ctrl, Shift, or Alt).")
+
+            code_clear = self._ent_code_clear.get().strip()
+            err = self._shortcut_error(code_clear)
+            if err:
+                self._set_status(f"Code clear shortcut: {err}")
                 return
-            non_modifiers = [part for part in parts if part not in modifiers]
-            if len(non_modifiers) == 0:
-                self._set_status("Shortcut must end with a non-modifier key (e.g. S, K, F1).")
-                return
-            if len(non_modifiers) > 1:
-                self._set_status("Shortcut can only have one non-modifier key.")
+
+            dsa_lang = self._ent_dsa_lang.get().strip()
+            if not dsa_lang:
+                self._set_status("Default DSA language cannot be empty.")
                 return
 
             # Update configurations
@@ -548,7 +614,10 @@ class PreferencesView(ctk.CTkFrame):
             config.MAX_RESPONSE_LENGTH = max_chars
             config.TRIPLE_TAP_WINDOW = float(self._ent_tap.get().strip())
             config.GLOBAL_SHORTCUT = shortcut
-            
+            config.DEFAULT_DSA_LANGUAGE = dsa_lang
+            config.CODE_HIDE_SHORTCUT = code_hide
+            config.CODE_CLEAR_SHORTCUT = code_clear
+
             config.save_to_disk()
             if self.on_shortcut_changed:
                 self.on_shortcut_changed(config.GLOBAL_SHORTCUT)

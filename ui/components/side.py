@@ -14,10 +14,11 @@ class Sidebar(ctk.CTkFrame):
     ]
 
     NAV_ITEMS = [
-        ("dash",  "  Dashboard",     2),
-        ("pref",  "  Preferences",   3),
-        ("notes", "  Release Notes", 4),
-        ("diag",  "  Diagnostics",   5),
+        ("dash",     "  Dashboard",     2),
+        ("pref",     "  Preferences",   3),
+        ("controls", "  Controls",      4),
+        ("notes",    "  Release Notes", 5),
+        ("diag",     "  Diagnostics",   6),
     ]
 
     def __init__(
@@ -145,10 +146,11 @@ class Sidebar(ctk.CTkFrame):
 
     def set_active_tab(self, tab_name: str) -> None:
         tab_colors = {
-            "dash":  ("#1E1C2E", "#6366F1"),
-            "pref":  ("#1E1C2E", "#6366F1"),
-            "notes": ("#1E1C2E", "#9CA3AF"),
-            "diag":  ("#1B1A10", "#F59E0B"),
+            "dash":     ("#1E1C2E", "#6366F1"),
+            "pref":     ("#1E1C2E", "#6366F1"),
+            "controls": ("#1E1C2E", "#6366F1"),
+            "notes":    ("#1E1C2E", "#9CA3AF"),
+            "diag":     ("#1B1A10", "#F59E0B"),
         }
         for key, btn in self._nav_buttons.items():
             if key == tab_name:

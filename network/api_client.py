@@ -12,13 +12,13 @@ import io
 import re
 import time
 import requests
-from typing import Optional, Dict, Any, Tuple, Union
+from typing import Optional, Dict, Any, Tuple, Union, List
 from abc import ABC, abstractmethod
 from PIL import Image
 
 from config import Config
 from engine.schemas import (
-    StructuredAnswer, MultiQuestionResult, QuestionCategory, AssessmentFormat
+    StructuredAnswer, MultiQuestionResult, QuestionCategory, AssessmentFormat, CodeAnswer
 )
 from engine.solvers.answer_validator import AnswerValidator
 from engine.screenshot_processor import ScreenshotProcessor
@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 #   mid-object (a truncated reply fails JSON parsing and wastes the call).
 GEN_TEMPERATURE = 0.0
 GEN_MAX_TOKENS = 1536
+# DSA solutions are full programs; allow far more output than an MCQ answer.
+GEN_MAX_TOKENS_DSA = 4096
 
 
 def image_to_base64(image: Image.Image, format: str = "PNG") -> str:
@@ -124,37 +126,32 @@ def parse_fallback_text(text: str) -> StructuredAnswer:
 
 class VisionProvider(ABC):
     @abstractmethod
-    def analyze_image(self, image: Image.Image, api_key: str, model: str, timeout: int, prompt: Optional[str] = None) -> Optional[str]:
+    def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
+                       prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
         pass
+
+    def analyze_image(self, image: Image.Image, api_key: str, model: str, timeout: int, prompt: Optional[str] = None) -> Optional[str]:
+        return self.analyze_images([image], api_key, model, timeout, prompt=prompt)
 
     def get_system_prompt(self) -> str:
         return PromptEngine.get_universal_prompt()
 
 
 class GeminiVisionProvider(VisionProvider):
-    def analyze_image(self, image: Image.Image, api_key: str, model: str, timeout: int, prompt: Optional[str] = None) -> Optional[str]:
+    def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
+                       prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
         if not api_key:
             logger.warning("Gemini: Missing API Key.")
             return None
         try:
-            b64_data = image_to_base64(image)
             active_prompt = prompt or self.get_system_prompt()
+            parts = [{"text": active_prompt}]
+            for img in images:
+                parts.append({"inlineData": {"mimeType": "image/png", "data": image_to_base64(img)}})
             payload = {
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": active_prompt},
-                            {
-                                "inlineData": {
-                                    "mimeType": "image/png",
-                                    "data": b64_data
-                                }
-                            }
-                        ]
-                    }
-                ],
+                "contents": [{"parts": parts}],
                 "generationConfig": {
-                    "maxOutputTokens": GEN_MAX_TOKENS,
+                    "maxOutputTokens": max_tokens,
                     "temperature": GEN_TEMPERATURE
                 }
             }
@@ -177,28 +174,23 @@ class GeminiVisionProvider(VisionProvider):
 
 
 class OpenAiVisionProvider(VisionProvider):
-    def analyze_image(self, image: Image.Image, api_key: str, model: str, timeout: int, prompt: Optional[str] = None) -> Optional[str]:
+    def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
+                       prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
         if not api_key:
             logger.warning("OpenAI: Missing API Key.")
             return None
         try:
-            b64_data = image_to_base64(image)
             active_prompt = prompt or self.get_system_prompt()
+            content = [{"type": "text", "text": active_prompt}]
+            for img in images:
+                content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{image_to_base64(img)}"}
+                })
             payload = {
                 "model": model,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": active_prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/png;base64,{b64_data}"}
-                            }
-                        ]
-                    }
-                ],
-                "max_tokens": GEN_MAX_TOKENS,
+                "messages": [{"role": "user", "content": content}],
+                "max_tokens": max_tokens,
                 "temperature": GEN_TEMPERATURE
             }
             headers = {
@@ -220,28 +212,23 @@ class OpenAiVisionProvider(VisionProvider):
 
 
 class OpenRouterVisionProvider(VisionProvider):
-    def analyze_image(self, image: Image.Image, api_key: str, model: str, timeout: int, prompt: Optional[str] = None) -> Optional[str]:
+    def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
+                       prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
         if not api_key:
             logger.warning("OpenRouter: Missing API Key.")
             return None
         try:
-            b64_data = image_to_base64(image)
             active_prompt = prompt or self.get_system_prompt()
+            content = [{"type": "text", "text": active_prompt}]
+            for img in images:
+                content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{image_to_base64(img)}"}
+                })
             payload = {
                 "model": model,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": active_prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:image/png;base64,{b64_data}"}
-                            }
-                        ]
-                    }
-                ],
-                "max_tokens": GEN_MAX_TOKENS,
+                "messages": [{"role": "user", "content": content}],
+                "max_tokens": max_tokens,
                 "temperature": GEN_TEMPERATURE
             }
             headers = {
@@ -340,7 +327,8 @@ class OllamaVisionProvider(VisionProvider):
         self._pull_threads[model] = t
         t.start()
 
-    def analyze_image(self, image: Image.Image, api_key: str, model: str, timeout: int, prompt: Optional[str] = None) -> Optional[str]:
+    def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
+                       prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
         from config import config as _cfg
         base_url = getattr(_cfg, "OLLAMA_BASE_URL", "http://localhost:11434")
 
@@ -361,17 +349,16 @@ class OllamaVisionProvider(VisionProvider):
 
         self._last_error = ""
         try:
-            b64_data = image_to_base64(image)
             active_prompt = prompt or self.get_system_prompt()
             payload = {
                 "model": model,
                 "messages": [{
                     "role": "user",
                     "content": active_prompt,
-                    "images": [b64_data]
+                    "images": [image_to_base64(img) for img in images]
                 }],
                 "stream": False,
-                "options": {"temperature": GEN_TEMPERATURE, "num_predict": GEN_MAX_TOKENS}
+                "options": {"temperature": GEN_TEMPERATURE, "num_predict": max_tokens}
             }
             r = requests.post(f"{base_url}/api/chat", json=payload, timeout=timeout)
             if r.status_code == 200:
@@ -534,6 +521,73 @@ class ApiClient:
         strict_text = validated_ans.to_strict_format()
         cache.store(image, strict_text, validated_ans.__dict__)
         return strict_text, multi_res
+
+    def query_dsa(self, images: List[Image.Image]) -> Optional[CodeAnswer]:
+        """Solves a DSA problem spanning one or more screenshots; None on total failure."""
+        if not images:
+            self._last_error = "No images"
+            return None
+        prompt = PromptEngine.get_dsa_prompt(len(images), self.config.DEFAULT_DSA_LANGUAGE)
+        errors = []
+        raw_reply = None
+
+        provider_name = self.config.ACTIVE_PROVIDER.lower()
+        model = self.config.ACTIVE_MODEL
+        api_key = self.config.get_api_key(provider_name)
+        if not api_key:
+            errors.append(f"No {provider_name} key")
+        else:
+            provider = self.providers.get(provider_name)
+            if provider:
+                logger.info(f"DSA query: provider '{provider_name}' model '{model}' ({len(images)} images)")
+                max_attempts = 3
+                for attempt in range(max_attempts):
+                    raw_reply = provider.analyze_images(
+                        images, api_key, model, self.config.API_TIMEOUT,
+                        prompt=prompt, max_tokens=GEN_MAX_TOKENS_DSA
+                    )
+                    if raw_reply:
+                        break
+                    if attempt < max_attempts - 1:
+                        time.sleep(0.5 * (2 ** attempt))
+                if not raw_reply:
+                    detail = getattr(provider, "_last_error", "")
+                    errors.append(detail if detail else f"{provider_name}/{model} failed")
+
+        if not raw_reply and self.config.FALLBACK_ENABLED:
+            fb_name = self.config.FALLBACK_PROVIDER.lower()
+            fb_model = self.config.FALLBACK_MODEL
+            fb_key = self.config.get_api_key(fb_name)
+            if not fb_key:
+                errors.append(f"No {fb_name} fallback key")
+            else:
+                fb_provider = self.providers.get(fb_name)
+                if fb_provider:
+                    logger.warning(f"DSA fallback provider: '{fb_name}' model '{fb_model}'")
+                    raw_reply = fb_provider.analyze_images(
+                        images, fb_key, fb_model, self.config.API_TIMEOUT,
+                        prompt=prompt, max_tokens=GEN_MAX_TOKENS_DSA
+                    )
+                    if not raw_reply:
+                        detail = getattr(fb_provider, "_last_error", "")
+                        errors.append(detail if detail else f"{fb_name}/{fb_model} failed")
+
+        if not raw_reply:
+            self._last_error = " | ".join(errors)
+            logger.error(f"DSA: all providers failed: {self._last_error}")
+            return None
+
+        parsed = parse_structured_json(raw_reply)
+        if isinstance(parsed, dict) and "code" in parsed:
+            return CodeAnswer(
+                language=str(parsed.get("language") or self.config.DEFAULT_DSA_LANGUAGE),
+                code=str(parsed.get("code") or ""),
+                needs_clarification=bool(parsed.get("needs_clarification", False)),
+                missing_information=parsed.get("missing_information"),
+            )
+        logger.warning("DSA reply was not JSON — treating whole reply as code.")
+        code = re.sub(r"^```[\w+-]*\n|\n?```\s*$", "", raw_reply.strip())
+        return CodeAnswer(language=self.config.DEFAULT_DSA_LANGUAGE, code=code)
 
     def _dict_to_structured_answer(self, d: Dict[str, Any]) -> StructuredAnswer:
         """Reconstructs StructuredAnswer from dictionary cleanly."""

@@ -2,6 +2,9 @@
 NovaGhost — Pipeline Manager & Execution Engine.
 Coordinates triple-tap input gestures, screen capture, image preprocessing,
 structured AI analysis, answer validation, and modern overlay rendering.
+
+Triple-tap modifiers: none = aptitude MCQ, shift = add DSA shot,
+alt = solve DSA from buffered shots, ctrl = cycle model.
 """
 
 import logging
@@ -13,6 +16,8 @@ from engine.detector import InputDetector
 from engine.capture import ScreenCaptureManager
 from network.api_client import ApiClient
 from engine.overlay import OverlayController
+from engine.code_overlay import CodeOverlayController
+from engine.dsa_buffer import DsaBuffer
 from engine.hider import VisibilityController
 from utils.log import log_exception, add_recent_event
 
@@ -32,6 +37,8 @@ class PipelineManager:
             self.capture_manager.request_screen_selection(parent=parent)
         self.api_handler = ApiClient(config)
         self.injection = OverlayController(config, parent=parent)
+        self.dsa_buffer = DsaBuffer()
+        self.code_overlay = CodeOverlayController(config, parent=parent, on_clear=self.dsa_buffer.clear)
         self.task_queue = queue.Queue()
         self.processing = False
         self._state_lock = threading.Lock()
@@ -49,7 +56,7 @@ class PipelineManager:
     def _process_pipeline(self) -> None:
         while self.running:
             try:
-                self.task_queue.get(timeout=1)
+                task = self.task_queue.get(timeout=1)
             except queue.Empty:
                 continue
 
@@ -62,29 +69,11 @@ class PipelineManager:
             # From here the flag is owned by this iteration; the finally block
             # guarantees it is always cleared, even on display/capture errors.
             try:
-                self._last_request_time = time.time()
-                add_recent_event("Pipeline trigger received")
-
-                # Show transient status indicator
-                self.injection.display_response("⚡ Analyzing question...")
-
-                screenshot = self.capture_manager.capture_screen()
-                if not screenshot:
-                    self.injection.display_response("SCREENSHOT FAILED\n\nREQUEST: Try capturing the region again.")
-                    continue
-
-                add_recent_event("Screen region captured")
-
-                # Query structured answer
-                response_text, structured_ans = self.api_handler.query_structured(screenshot)
-                if not response_text:
-                    err = getattr(self.api_handler, "_last_error", "") or "Check API key or network connection"
-                    self.injection.display_response(f"API Error:\n\n{err}")
-                    continue
-
-                add_recent_event(f"Query returned formatted answer: {len(response_text)} chars")
-                self.injection.display_response(response_text, multi_res=structured_ans)
-
+                kind = task[0] if isinstance(task, tuple) and task else "mcq"
+                if kind == "dsa":
+                    self._run_dsa_task()
+                else:
+                    self._run_mcq_task()
             except Exception as e:
                 log_exception(logger, "PipelineManager", "_process_pipeline", e)
                 self.injection.display_response(f"System Error:\n\n{e}")
@@ -92,23 +81,126 @@ class PipelineManager:
                 with self._state_lock:
                     self.processing = False
 
+    def _run_mcq_task(self) -> None:
+        self._last_request_time = time.time()
+        add_recent_event("Pipeline trigger received")
+
+        # Show transient status indicator
+        self.injection.display_response("⚡ Analyzing question...")
+
+        screenshot = self.capture_manager.capture_screen()
+        if not screenshot:
+            self.injection.display_response("SCREENSHOT FAILED\n\nREQUEST: Try capturing the region again.")
+            return
+
+        add_recent_event("Screen region captured")
+
+        # Query structured answer
+        response_text, structured_ans = self.api_handler.query_structured(screenshot)
+        if not response_text:
+            err = getattr(self.api_handler, "_last_error", "") or "Check API key or network connection"
+            self.injection.display_response(f"API Error:\n\n{err}")
+            return
+
+        add_recent_event(f"Query returned formatted answer: {len(response_text)} chars")
+        self.injection.display_response(response_text, multi_res=structured_ans)
+
+    def _run_dsa_task(self) -> None:
+        images = self.dsa_buffer.snapshot()
+        if not images:
+            self.injection.display_response("No shots")
+            return
+        self._last_request_time = time.time()
+        add_recent_event(f"DSA solve requested ({len(images)} shots)")
+        self.injection.display_response("Solving DSA...")
+
+        answer = self.api_handler.query_dsa(images)
+        if answer is None:
+            err = getattr(self.api_handler, "_last_error", "") or "Check API key or network connection"
+            self.injection.display_response(f"API Error:\n\n{err}")
+            return
+        if answer.needs_clarification or not answer.code.strip():
+            missing = answer.missing_information or "Problem unreadable"
+            self.injection.display_response(f"SCREENSHOT UNCLEAR\n\n{missing}")
+            return
+
+        self.code_overlay.show(answer.to_display(), answer.language)
+        self.dsa_buffer.clear()
+        add_recent_event(f"DSA solution shown: {len(answer.code)} chars")
+
     def trigger_manual_analysis(self) -> None:
         """Allows direct programmatic or hotkey-based trigger without mouse triple-tap."""
         if not self._is_processing():
             add_recent_event("Manual trigger requested")
-            self.task_queue.put(True)
+            self.task_queue.put(("mcq",))
 
-    def _on_gesture_detected(self) -> None:
-        now = time.time()
+    def _on_gesture_detected(self, modifier: str = "none") -> None:
+        """Routes a triple-tap by held modifier: none/shift/alt/ctrl."""
+        if modifier == "ctrl":
+            self._cycle_model()
+            return
+        if modifier == "shift":
+            self._add_dsa_shot()
+            return
         if self._is_processing():
             return
+        if modifier == "alt":
+            if self.dsa_buffer.count() == 0:
+                self.injection.display_response("No shots")
+                return
+            add_recent_event("DSA solve gesture detected")
+            self.task_queue.put(("dsa",))
+            return
+
+        now = time.time()
         elapsed = now - self._last_request_time
         if elapsed < self._request_cooldown:
             remaining = round(self._request_cooldown - elapsed, 1)
             self.injection.display_response(f"Wait {remaining}s")
             return
         add_recent_event("Triple-tap gesture detected")
-        self.task_queue.put(True)
+        self.task_queue.put(("mcq",))
+
+    def _add_dsa_shot(self) -> None:
+        try:
+            shot = self.capture_manager.capture_screen()
+            if not shot:
+                self.injection.display_response("SCREENSHOT FAILED")
+                return
+            count = self.dsa_buffer.add(shot)
+            self.injection.display_response(f"Shot {count} added")
+        except Exception as e:
+            log_exception(logger, "PipelineManager", "_add_dsa_shot", e)
+
+    def _cycle_model(self) -> None:
+        """Rotates ACTIVE_PROVIDER/ACTIVE_MODEL through config.MODEL_RING."""
+        ring = [m for m in (self.config.MODEL_RING or []) if m.get("provider") and m.get("model")]
+        if not ring:
+            self.injection.display_response("No model ring")
+            return
+        cur = {"provider": self.config.ACTIVE_PROVIDER, "model": self.config.ACTIVE_MODEL}
+        idx = next((i for i, m in enumerate(ring)
+                    if m["provider"].lower() == cur["provider"].lower() and m["model"] == cur["model"]), -1)
+        nxt = ring[(idx + 1) % len(ring)]
+        self.config.ACTIVE_PROVIDER = nxt["provider"]
+        self.config.ACTIVE_MODEL = nxt["model"]
+        self.config.save_to_disk()
+        add_recent_event(f"Model switched: {nxt['provider']}/{nxt['model']}")
+        self.injection.display_response(f"Model: {nxt['model']}")
+
+    # --- Code overlay controls (hotkeys) ---
+    def hide_code_overlay(self) -> None:
+        self.code_overlay.hide()
+
+    def recall_code_overlay(self) -> None:
+        self.code_overlay.recall()
+
+    def toggle_code_overlay(self) -> None:
+        self.code_overlay.toggle_hide()
+
+    def clear_code_overlay(self) -> None:
+        self.code_overlay.clear()
+        self.dsa_buffer.clear()
 
     def start(self) -> None:
         self.gesture_detector.set_callback(self._on_gesture_detected)

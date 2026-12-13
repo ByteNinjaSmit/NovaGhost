@@ -12,6 +12,7 @@ from ui.views.diag import DiagnosticsView
 from ui.views.main import DashboardView
 from ui.views.settings import PreferencesView
 from ui.views.info import ReleaseNotesView
+from ui.views.controls import ControlsView
 import core.safe as safe_mode
 
 logger = logging.getLogger("AppWindow")
@@ -181,10 +182,11 @@ class ActivationWindow(ctk.CTk):
         if tab in self._views:
             return self._views[tab]
         view_factories = {
-            "dash":  self._make_dashboard_view,
-            "pref":  self._make_preferences_view,
-            "notes": self._make_release_notes_view,
-            "diag":  self._make_diagnostics_view,
+            "dash":     self._make_dashboard_view,
+            "pref":     self._make_preferences_view,
+            "controls": self._make_controls_view,
+            "notes":    self._make_release_notes_view,
+            "diag":     self._make_diagnostics_view,
         }
         factory = view_factories.get(tab)
         if factory:
@@ -208,6 +210,9 @@ class ActivationWindow(ctk.CTk):
             on_shortcut_changed=self.on_shortcut_changed,
             on_select_region=self._select_screen_region,
         )
+
+    def _make_controls_view(self) -> ctk.CTkFrame:
+        return ControlsView(self._content)
 
     def _make_release_notes_view(self) -> ctk.CTkFrame:
         return ReleaseNotesView(self._content)

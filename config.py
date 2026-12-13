@@ -37,6 +37,15 @@ class Config:
     FALLBACK_PROVIDER: str = "gemini"
     FALLBACK_MODEL: str = "gemini-3.5-flash"
     
+    # DSA practice mode
+    DEFAULT_DSA_LANGUAGE: str = "python"
+    MODEL_RING: list = field(default_factory=lambda: [
+        {"provider": "gemini", "model": "gemini-2.5-flash-lite"},
+        {"provider": "gemini", "model": "gemini-3.5-flash"},
+    ])
+    CODE_HIDE_SHORTCUT: str = "Ctrl+Shift+H"
+    CODE_CLEAR_SHORTCUT: str = "Ctrl+Shift+X"
+
     TRIPLE_TAP_WINDOW: float = float(os.getenv("TRIPLE_TAP_WINDOW", "0.5"))
     TAP_DETECTION_RADIUS: int = 50
     CROP_BOX: list = None
@@ -90,6 +99,10 @@ class Config:
                 "FALLBACK_PROVIDER",
                 "FALLBACK_MODEL",
                 "OLLAMA_BASE_URL",
+                "DEFAULT_DSA_LANGUAGE",
+                "MODEL_RING",
+                "CODE_HIDE_SHORTCUT",
+                "CODE_CLEAR_SHORTCUT",
             ]
             for field_name in allowed_fields:
                 if field_name in saved_data and hasattr(self, field_name):
@@ -119,6 +132,10 @@ class Config:
                 "FALLBACK_PROVIDER": self.FALLBACK_PROVIDER,
                 "FALLBACK_MODEL": self.FALLBACK_MODEL,
                 "OLLAMA_BASE_URL": self.OLLAMA_BASE_URL,
+                "DEFAULT_DSA_LANGUAGE": self.DEFAULT_DSA_LANGUAGE,
+                "MODEL_RING": self.MODEL_RING,
+                "CODE_HIDE_SHORTCUT": self.CODE_HIDE_SHORTCUT,
+                "CODE_CLEAR_SHORTCUT": self.CODE_CLEAR_SHORTCUT,
             }
             with open(self.SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(serializable, f, indent=4)
