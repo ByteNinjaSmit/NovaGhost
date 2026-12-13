@@ -45,6 +45,16 @@ class Config:
     ])
     CODE_HIDE_SHORTCUT: str = "Ctrl+Shift+H"
     CODE_CLEAR_SHORTCUT: str = "Ctrl+Shift+X"
+    CODE_COPY_SHORTCUT: str = "Ctrl+Shift+C"
+    CODE_CLICK_THROUGH_SHORTCUT: str = ""
+    CODE_CLICK_THROUGH: bool = True
+    DSA_ADD_SHORTCUT: str = "Ctrl+Shift+S"
+    DSA_SOLVE_SHORTCUT: str = "Ctrl+Shift+D"
+    MODEL_CYCLE_SHORTCUT: str = ""
+    SUPPRESS_MODIFIER_CLICKS: bool = True
+    XBUTTON1_ACTION: str = "dsa_add"
+    XBUTTON2_ACTION: str = "dsa_solve"
+    LOCK_DASHBOARD_WHEN_ACTIVE: bool = True
 
     TRIPLE_TAP_WINDOW: float = float(os.getenv("TRIPLE_TAP_WINDOW", "0.5"))
     TAP_DETECTION_RADIUS: int = 50
@@ -103,6 +113,16 @@ class Config:
                 "MODEL_RING",
                 "CODE_HIDE_SHORTCUT",
                 "CODE_CLEAR_SHORTCUT",
+                "CODE_COPY_SHORTCUT",
+                "CODE_CLICK_THROUGH_SHORTCUT",
+                "CODE_CLICK_THROUGH",
+                "DSA_ADD_SHORTCUT",
+                "DSA_SOLVE_SHORTCUT",
+                "MODEL_CYCLE_SHORTCUT",
+                "SUPPRESS_MODIFIER_CLICKS",
+                "XBUTTON1_ACTION",
+                "XBUTTON2_ACTION",
+                "LOCK_DASHBOARD_WHEN_ACTIVE",
             ]
             for field_name in allowed_fields:
                 if field_name in saved_data and hasattr(self, field_name):
@@ -136,6 +156,16 @@ class Config:
                 "MODEL_RING": self.MODEL_RING,
                 "CODE_HIDE_SHORTCUT": self.CODE_HIDE_SHORTCUT,
                 "CODE_CLEAR_SHORTCUT": self.CODE_CLEAR_SHORTCUT,
+                "CODE_COPY_SHORTCUT": self.CODE_COPY_SHORTCUT,
+                "CODE_CLICK_THROUGH_SHORTCUT": self.CODE_CLICK_THROUGH_SHORTCUT,
+                "CODE_CLICK_THROUGH": self.CODE_CLICK_THROUGH,
+                "DSA_ADD_SHORTCUT": self.DSA_ADD_SHORTCUT,
+                "DSA_SOLVE_SHORTCUT": self.DSA_SOLVE_SHORTCUT,
+                "MODEL_CYCLE_SHORTCUT": self.MODEL_CYCLE_SHORTCUT,
+                "SUPPRESS_MODIFIER_CLICKS": self.SUPPRESS_MODIFIER_CLICKS,
+                "XBUTTON1_ACTION": self.XBUTTON1_ACTION,
+                "XBUTTON2_ACTION": self.XBUTTON2_ACTION,
+                "LOCK_DASHBOARD_WHEN_ACTIVE": self.LOCK_DASHBOARD_WHEN_ACTIVE,
             }
             with open(self.SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(serializable, f, indent=4)

@@ -19,6 +19,7 @@ from engine.overlay import OverlayController
 from engine.code_overlay import CodeOverlayController
 from engine.dsa_buffer import DsaBuffer
 from engine.hider import VisibilityController
+from engine.win_stealth import get_default_guard
 from utils.log import log_exception, add_recent_event
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,9 @@ class PipelineManager:
         self.parent = parent
         self.gesture_detector = InputDetector(
             config.TRIPLE_TAP_WINDOW,
-            config.TAP_DETECTION_RADIUS
+            config.TAP_DETECTION_RADIUS,
+            suppress_modifier_clicks=getattr(config, "SUPPRESS_MODIFIER_CLICKS", True),
+            suppress_xbuttons=True,
         )
         self.capture_manager = ScreenCaptureManager(config, parent=parent)
         if not self.config.CROP_BOX:
@@ -136,6 +139,7 @@ class PipelineManager:
 
     def _on_gesture_detected(self, modifier: str = "none") -> None:
         """Routes a triple-tap by held modifier: none/shift/alt/ctrl."""
+        get_default_guard().capture_external_foreground()
         if modifier == "ctrl":
             self._cycle_model()
             return
@@ -145,11 +149,7 @@ class PipelineManager:
         if self._is_processing():
             return
         if modifier == "alt":
-            if self.dsa_buffer.count() == 0:
-                self.injection.display_response("No shots")
-                return
-            add_recent_event("DSA solve gesture detected")
-            self.task_queue.put(("dsa",))
+            self.solve_dsa()
             return
 
         now = time.time()
@@ -188,7 +188,25 @@ class PipelineManager:
         add_recent_event(f"Model switched: {nxt['provider']}/{nxt['model']}")
         self.injection.display_response(f"Model: {nxt['model']}")
 
-    # --- Code overlay controls (hotkeys) ---
+    # --- Code overlay & keyboard-only DSA controls (hotkeys) ---
+    def add_dsa_shot(self) -> None:
+        get_default_guard().capture_external_foreground()
+        self._add_dsa_shot()
+
+    def solve_dsa(self) -> None:
+        get_default_guard().capture_external_foreground()
+        if self._is_processing():
+            return
+        if self.dsa_buffer.count() == 0:
+            self.injection.display_response("No shots")
+            return
+        add_recent_event("DSA solve requested")
+        self.task_queue.put(("dsa",))
+
+    def cycle_model(self) -> None:
+        get_default_guard().capture_external_foreground()
+        self._cycle_model()
+
     def hide_code_overlay(self) -> None:
         self.code_overlay.hide()
 
@@ -196,14 +214,41 @@ class PipelineManager:
         self.code_overlay.recall()
 
     def toggle_code_overlay(self) -> None:
+        get_default_guard().capture_external_foreground()
         self.code_overlay.toggle_hide()
 
+    def toggle_code_click_through(self) -> None:
+        self.code_overlay.toggle_click_through()
+
+    def copy_code_overlay(self) -> None:
+        get_default_guard().capture_external_foreground()
+        self.code_overlay.copy()
+
     def clear_code_overlay(self) -> None:
+        get_default_guard().capture_external_foreground()
         self.code_overlay.clear()
         self.dsa_buffer.clear()
 
+    def _on_xbutton(self, button_name: str) -> None:
+        action = ""
+        if button_name == "xbutton1":
+            action = (getattr(self.config, "XBUTTON1_ACTION", "") or "").strip().lower()
+        elif button_name == "xbutton2":
+            action = (getattr(self.config, "XBUTTON2_ACTION", "") or "").strip().lower()
+        if action == "dsa_add":
+            self.add_dsa_shot()
+        elif action == "dsa_solve":
+            self.solve_dsa()
+        elif action == "cycle_model":
+            self.cycle_model()
+        elif action == "mcq":
+            self.trigger_manual_analysis()
+
     def start(self) -> None:
+        self.code_overlay.prewarm()
         self.gesture_detector.set_callback(self._on_gesture_detected)
+        if getattr(self.config, "XBUTTON1_ACTION", "") or getattr(self.config, "XBUTTON2_ACTION", ""):
+            self.gesture_detector.set_xbutton_callback(self._on_xbutton)
         processor = threading.Thread(
             target=self._process_pipeline,
             daemon=True,

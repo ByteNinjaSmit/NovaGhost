@@ -10,6 +10,16 @@ import tkinter as tk
 import threading
 from typing import Optional, Any
 from config import Config
+from engine.win_stealth import (
+    IS_WIN32,
+    bind_no_focus_text,
+    copy_to_clipboard_win32,
+    get_default_guard,
+    prepare_no_activate_toplevel,
+    scrub_tk_focus,
+    show_no_activate,
+    uninstall_subclass,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +31,7 @@ class ModernOverlayWindow:
         self.config = config
         self.parent = parent
         self.root: Optional[tk.Toplevel] = None
+        self._hwnd: int = 0
         self._close_timer = None
 
     def show(self, text: str, multi_res: Optional[Any] = None) -> None:
@@ -32,6 +43,8 @@ class ModernOverlayWindow:
             else:
                 self.root = tk.Tk()
 
+            # Withdraw immediately BEFORE first paint so Tk never flash-activates on creation.
+            self.root.withdraw()
             # Window configuration
             self.root.overrideredirect(True)
             self.root.attributes("-topmost", True)
@@ -95,10 +108,13 @@ class ModernOverlayWindow:
 
             def on_copy():
                 try:
-                    self.root.clipboard_clear()
-                    self.root.clipboard_append(current_displayed_text)
+                    get_default_guard().capture_external_foreground()
+                    if not copy_to_clipboard_win32(current_displayed_text):
+                        self.root.clipboard_clear()
+                        self.root.clipboard_append(current_displayed_text)
                     copy_btn.config(text="✓ Copied", fg=success_green)
                     self.root.after(1200, lambda: copy_btn.config(text="📋 Copy", fg=text_dim))
+                    get_default_guard().restore_if_stolen(self._hwnd)
                 except Exception as e:
                     logger.debug(f"Copy error: {e}")
 
@@ -247,7 +263,9 @@ class ModernOverlayWindow:
             # Bind Escape key to close
             self.root.bind("<Escape>", lambda e: self._destroy_existing())
 
-            # Apply Windows stealth and click-through/topmost attributes
+            # Apply Windows stealth and no-activate attributes BEFORE showing
+            bind_no_focus_text(text_widget)
+            scrub_tk_focus(self.root)
             self._apply_windows_styles(self.root)
 
             # Auto-dismiss timer (pauses if mouse hovers over overlay)
@@ -302,6 +320,10 @@ class ModernOverlayWindow:
                 pass
             self._close_timer = None
 
+        if self._hwnd:
+            uninstall_subclass(self._hwnd)
+            self._hwnd = 0
+
         if self.root:
             try:
                 self.root.destroy()
@@ -310,49 +332,17 @@ class ModernOverlayWindow:
             self.root = None
 
     def _apply_windows_styles(self, root: tk.Tk):
-        if sys.platform != 'win32':
+        if not IS_WIN32:
+            root.deiconify()
             return
-        import ctypes
-        from ctypes import wintypes
         try:
-            root.update()
-            hwnd_raw = root.winfo_id()
-            GA_ROOT = 2
-            h_root = ctypes.windll.user32.GetAncestor(hwnd_raw, GA_ROOT)
-            target_hwnd = h_root if (h_root and h_root != 0) else hwnd_raw
-
-            GWL_EXSTYLE = -20
-            WS_EX_NOACTIVATE = 0x08000000
-            WS_EX_LAYERED = 0x00080000
-            style = ctypes.windll.user32.GetWindowLongW(target_hwnd, GWL_EXSTYLE)
-            new_style = style | WS_EX_NOACTIVATE | WS_EX_LAYERED
-            ctypes.windll.user32.SetWindowLongW(target_hwnd, GWL_EXSTYLE, new_style)
-
-            # Apply robust screen capture exclusion via SetWindowDisplayAffinity
-            if not self.config.DISABLE_CAPTURE_PROTECTION:
-                WDA_MONITOR = 0x00000001
-                WDA_EXCLUDEFROMCAPTURE = 0x00000011  # Windows 10 2004+ and Windows 11
-
-                # Apply to root window handle and verify
-                res = ctypes.windll.user32.SetWindowDisplayAffinity(target_hwnd, WDA_EXCLUDEFROMCAPTURE)
-                if not res:
-                    # Fallback to WDA_MONITOR for older Windows builds
-                    res = ctypes.windll.user32.SetWindowDisplayAffinity(target_hwnd, WDA_MONITOR)
-                    logger.info(f"Overlay capture protection applied: WDA_MONITOR (status: {bool(res)})")
-                else:
-                    affinity = wintypes.DWORD()
-                    ctypes.windll.user32.GetWindowDisplayAffinity(target_hwnd, ctypes.byref(affinity))
-                    logger.info(f"Overlay capture protection applied: WDA_EXCLUDEFROMCAPTURE (affinity: {hex(affinity.value)})")
-
-            HWND_TOPMOST = -1
-            SWP_NOMOVE = 0x0002
-            SWP_NOSIZE = 0x0001
-            SWP_NOACTIVATE = 0x0010
-            SWP_SHOWWINDOW = 0x0040
-            ctypes.windll.user32.SetWindowPos(
-                target_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            exclude = not self.config.DISABLE_CAPTURE_PROTECTION
+            self._hwnd = prepare_no_activate_toplevel(
+                root,
+                exclude_capture=exclude,
+                click_through=False,
             )
+            show_no_activate(self._hwnd, exclude_capture=exclude)
         except Exception as e:
             logger.debug(f"Failed to apply overlay window styles: {e}")
 

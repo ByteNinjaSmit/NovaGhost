@@ -140,6 +140,12 @@ def toggle_dashboard():
                 app_window.withdraw()
                 logger.info("Dashboard hidden via global shortcut.")
             else:
+                if _engine_instance is not None and getattr(config, "LOCK_DASHBOARD_WHEN_ACTIVE", True):
+                    logger.info(
+                        "Dashboard restore via shortcut skipped while engine is active "
+                        "(prevents browser focus loss; use tray icon to open)."
+                    )
+                    return
                 app_window.deiconify()
                 app_window.focus_force()
                 if sys.platform == "win32":
@@ -152,9 +158,28 @@ def toggle_dashboard():
             logger.error(f"Error toggling dashboard visibility: {e}")
     app_window.after(0, _toggle)
 
+def _dashboard_hotkey_paused() -> bool:
+    if _engine_instance is None:
+        return False
+    if getattr(config, "LOCK_DASHBOARD_WHEN_ACTIVE", True):
+        return True
+    active_dsa = {
+        s.strip().lower()
+        for s in (
+            config.CODE_HIDE_SHORTCUT,
+            config.CODE_CLEAR_SHORTCUT,
+            getattr(config, "CODE_CLICK_THROUGH_SHORTCUT", ""),
+            getattr(config, "DSA_ADD_SHORTCUT", ""),
+            getattr(config, "DSA_SOLVE_SHORTCUT", ""),
+            getattr(config, "MODEL_CYCLE_SHORTCUT", ""),
+        )
+        if s
+    }
+    return (config.GLOBAL_SHORTCUT or "").strip().lower() in active_dsa
+
 def verify_hotkey_alive():
     global _hotkey_manager
-    if config.GLOBAL_SHORTCUT and not safe_mode.is_active():
+    if config.GLOBAL_SHORTCUT and not safe_mode.is_active() and not _dashboard_hotkey_paused():
         if _hotkey_manager is None or not _hotkey_manager.is_alive():
             logger.warning("Global hotkey listener was found dead or uninitialized. Restarting...")
             _start_hotkey()
@@ -172,6 +197,8 @@ def on_start_engine():
         from engine.processor import StealthSystem
         _engine_instance = StealthSystem(config, parent=app_window)
         _engine_instance.start()
+        if _dashboard_hotkey_paused():
+            _stop_hotkey()
         _start_code_hotkeys()
         logger.info("Scanning engine started.")
         add_recent_event("Scanning engine started")
@@ -191,6 +218,7 @@ def on_stop_engine():
         except Exception as e:
             logger.warning(f"Engine shutdown error: {e}")
         _engine_instance = None
+    _start_hotkey()
     try:
         app_window.after(0, lambda: app_window.deiconify())
     except Exception:
@@ -236,6 +264,16 @@ def _start_code_hotkeys():
         bindings[config.CODE_HIDE_SHORTCUT] = engine.toggle_code_overlay
     if config.CODE_CLEAR_SHORTCUT:
         bindings[config.CODE_CLEAR_SHORTCUT] = engine.clear_code_overlay
+    if getattr(config, "CODE_COPY_SHORTCUT", ""):
+        bindings[config.CODE_COPY_SHORTCUT] = engine.copy_code_overlay
+    if getattr(config, "CODE_CLICK_THROUGH_SHORTCUT", ""):
+        bindings[config.CODE_CLICK_THROUGH_SHORTCUT] = engine.toggle_code_click_through
+    if getattr(config, "DSA_ADD_SHORTCUT", ""):
+        bindings[config.DSA_ADD_SHORTCUT] = engine.add_dsa_shot
+    if getattr(config, "DSA_SOLVE_SHORTCUT", ""):
+        bindings[config.DSA_SOLVE_SHORTCUT] = engine.solve_dsa
+    if getattr(config, "MODEL_CYCLE_SHORTCUT", ""):
+        bindings[config.MODEL_CYCLE_SHORTCUT] = engine.cycle_model
     if not bindings:
         return
     try:

@@ -1,12 +1,21 @@
 import logging
 from typing import Optional
 import tkinter as tk
+from engine.win_stealth import (
+    IS_WIN32,
+    prepare_no_activate_toplevel,
+    scrub_tk_focus,
+    show_no_activate,
+    uninstall_subclass,
+)
 
 logger = logging.getLogger("Notifications")
 
 class CustomToast(tk.Toplevel):
     def __init__(self, title: str, message: str, duration_ms: int = 2500):
         super().__init__()
+        self.withdraw()
+        self._hwnd = 0
         self.overrideredirect(True)
         self.attributes("-topmost", True)
         self.attributes("-alpha", 0.0)
@@ -46,6 +55,12 @@ class CustomToast(tk.Toplevel):
         lbl_msg.pack(fill="x", padx=int(15 * self.scaling_factor), pady=(0, int(8 * self.scaling_factor)))
         self.current_x = self.start_x
         self.alpha = 0.0
+        scrub_tk_focus(self)
+        if IS_WIN32:
+            self._hwnd = prepare_no_activate_toplevel(self, exclude_capture=True, click_through=True)
+            show_no_activate(self._hwnd, exclude_capture=True)
+        else:
+            self.deiconify()
         self._animate_in()
         self.after(duration_ms, self._animate_out)
 
@@ -73,6 +88,9 @@ class CustomToast(tk.Toplevel):
             self.geometry(f"{self.width}x{self.height}+{self.current_x}+{self.y}")
             self.after(15, self._animate_out)
         else:
+            if self._hwnd:
+                uninstall_subclass(self._hwnd)
+                self._hwnd = 0
             self.destroy()
 
 class NotificationManager:

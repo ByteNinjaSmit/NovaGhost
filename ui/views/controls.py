@@ -53,9 +53,17 @@ class ControlsView(ctk.CTkFrame):
         self._row(scroll, "Alt + triple-tap", "Solve from all buffered screenshots, show code overlay")
         self._row(scroll, "Ctrl + triple-tap", "Cycle the active AI model (toast shows the new model)")
 
-        self._section(scroll, "CODE OVERLAY  (keyboard)")
+        self._section(scroll, "CODE OVERLAY  (keyboard — browser-suppressed)")
         self._row(scroll, config.CODE_HIDE_SHORTCUT, "Hide / recall the code overlay (keeps the answer)")
         self._row(scroll, config.CODE_CLEAR_SHORTCUT, "Clear the overlay and empty the screenshot buffer")
+        if getattr(config, "CODE_COPY_SHORTCUT", ""):
+            self._row(scroll, config.CODE_COPY_SHORTCUT, "Copy code to clipboard (works while click-through)")
+        if getattr(config, "DSA_ADD_SHORTCUT", ""):
+            self._row(scroll, config.DSA_ADD_SHORTCUT, "Add DSA screenshot to buffer (no mouse click needed)")
+        if getattr(config, "DSA_SOLVE_SHORTCUT", ""):
+            self._row(scroll, config.DSA_SOLVE_SHORTCUT, "Solve DSA from buffered screenshots (no Alt+click)")
+        if getattr(config, "XBUTTON1_ACTION", "") or getattr(config, "XBUTTON2_ACTION", ""):
+            self._row(scroll, "Mouse Side Buttons", "Suppressed XButton1 = add shot, XButton2 = solve DSA")
 
         self._section(scroll, "WINDOW")
         self._row(scroll, config.GLOBAL_SHORTCUT, "Show / hide this dashboard")
@@ -65,6 +73,8 @@ class ControlsView(ctk.CTkFrame):
             f"Default DSA language when none is detected: {config.DEFAULT_DSA_LANGUAGE}",
             "Buffer clears automatically after a successful DSA solve.",
             "Code overlay scrolls with the mouse wheel (Shift+wheel = horizontal); it never auto-closes.",
+            "Overlay is click-through (WS_EX_TRANSPARENT) & alpha-toggled so clicks/hide never steal focus.",
+            "Single-key suppressed shortcuts (e.g. F8 / F9 / F10) are supported in settings.json.",
             "Shift / Ctrl triple-taps skip the solve cooldown; the plain aptitude tap uses it.",
             "Shortcuts are editable in Preferences / settings.json.",
         ]:
