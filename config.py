@@ -45,6 +45,7 @@ class Config:
     DSA_PROVIDER: str = ""
     DSA_MODEL: str = ""
     DSA_TIMEOUT: int = 60
+    DSA_KB_ENABLED: bool = True
     MODEL_RING: list = field(default_factory=lambda: [
         {"provider": "gemini", "model": "gemini-2.5-pro"},
         {"provider": "gemini", "model": "gemini-2.5-flash"},
@@ -127,6 +128,7 @@ class Config:
                 "DSA_PROVIDER",
                 "DSA_MODEL",
                 "DSA_TIMEOUT",
+                "DSA_KB_ENABLED",
                 "MODEL_RING",
                 "CODE_HIDE_SHORTCUT",
                 "CODE_CLEAR_SHORTCUT",
@@ -196,6 +198,7 @@ class Config:
                     "DSA_PROVIDER": self.DSA_PROVIDER,
                     "DSA_MODEL": self.DSA_MODEL,
                     "DSA_TIMEOUT": self.DSA_TIMEOUT,
+                    "DSA_KB_ENABLED": self.DSA_KB_ENABLED,
                     "MODEL_RING": self.MODEL_RING,
                     "CODE_HIDE_SHORTCUT": self.CODE_HIDE_SHORTCUT,
                     "CODE_CLEAR_SHORTCUT": self.CODE_CLEAR_SHORTCUT,

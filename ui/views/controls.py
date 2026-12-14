@@ -109,9 +109,13 @@ class ControlsView(ctk.CTkFrame):
         self._section(scroll, "NOTES")
         ct_state = "enabled (clicks pass through)" if getattr(config, "CODE_CLICK_THROUGH", False) else "disabled (drag header to move, drag right/bottom edge or ⌟ corner to resize)"
         op_pct = int(round(float(getattr(config, "CODE_OVERLAY_OPACITY", 0.50)) * 100))
+        from engine.leetcode_kb import LeetCodeKB
+        kb_cnt = LeetCodeKB().count()
+        kb_lbl = f"{kb_cnt} LeetCode problems indexed" if kb_cnt else "Not synced (sync in Preferences)"
         dsa_model_lbl = getattr(config, "DSA_MODEL", "") or "Auto-best (upgrades lite models to Pro/Flash for DSA)"
         for note in [
             f"Default DSA language when none is detected: {config.DEFAULT_DSA_LANGUAGE} | DSA model: {dsa_model_lbl}",
+            f"Local DSA Knowledge Base: {kb_lbl}.",
             "Buffer clears automatically after a successful DSA solve.",
             f"Code overlay opens at half-screen width and {op_pct}% opacity; scrolls with mouse wheel or keyboard shortcuts and never auto-closes.",
             f"Click-through (WS_EX_TRANSPARENT) is {ct_state}; hide/recall toggles alpha (0 <-> {op_pct}%) with zero ShowWindow focus change.",

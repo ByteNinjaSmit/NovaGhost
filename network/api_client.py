@@ -25,6 +25,7 @@ from engine.screenshot_processor import ScreenshotProcessor
 from engine.perceptual_cache import get_perceptual_cache
 from engine.visual_feature_extractor import VisualFeatureExtractor
 from engine.math_engine import SymPyMathEngine
+from engine.leetcode_kb import LeetCodeKB, extract_text_winrt_ocr
 from network.prompt_engine import PromptEngine
 from utils.log import scrub_secrets
 
@@ -506,6 +507,7 @@ class ApiClient:
         }
         self._last_error: str = ""
         self._last_structured_answer: Optional[StructuredAnswer] = None
+        self.leetcode_kb = LeetCodeKB()
 
     def query_structured(self, image: Image.Image) -> Tuple[Optional[str], Optional[Union[StructuredAnswer, MultiQuestionResult]]]:
         """
@@ -679,7 +681,29 @@ class ApiClient:
             self._last_error = "No images"
             return None
         enhanced_images = [ScreenshotProcessor.enhance_for_code(img) for img in images]
-        prompt = PromptEngine.get_dsa_prompt(len(enhanced_images), self.config.DEFAULT_DSA_LANGUAGE)
+
+        kb_match = None
+        if (
+            getattr(self.config, "DSA_KB_ENABLED", True)
+            and self.leetcode_kb.is_available()
+            and any(im.size[0] >= 32 and im.size[1] >= 32 for im in enhanced_images)
+        ):
+            ocr_text = extract_text_winrt_ocr(enhanced_images)
+            if ocr_text:
+                kb_match = self.leetcode_kb.find_best_match(
+                    ocr_text, language=self.config.DEFAULT_DSA_LANGUAGE
+                )
+                if kb_match:
+                    logger.info(
+                        f"LeetCodeKB matched #{kb_match.problem_id} {kb_match.title} "
+                        f"(score={kb_match.score:.2f})"
+                    )
+
+        prompt = PromptEngine.get_dsa_prompt(
+            len(enhanced_images),
+            self.config.DEFAULT_DSA_LANGUAGE,
+            kb_reference=kb_match,
+        )
         timeout = max(int(getattr(self.config, "DSA_TIMEOUT", 60) or 60), int(self.config.API_TIMEOUT))
         errors = []
         raw_reply = None
@@ -713,6 +737,16 @@ class ApiClient:
             errors.append(detail if detail else f"{prov_name}/{model} failed")
 
         if not raw_reply:
+            if kb_match is not None and kb_match.score >= 2.0 and kb_match.code:
+                logger.warning(
+                    f"All providers failed; serving offline LeetCodeKB match #{kb_match.problem_id}."
+                )
+                return CodeAnswer(
+                    language=kb_match.code_language or self.config.DEFAULT_DSA_LANGUAGE,
+                    code=sanitize_dsa_code(kb_match.code),
+                    completion_mode="kb_offline",
+                    detected_signature=f"#{kb_match.problem_id} {kb_match.title}",
+                )
             self._last_error = " | ".join(errors)
             logger.error(f"DSA: all providers failed: {self._last_error}")
             return None

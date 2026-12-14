@@ -94,6 +94,11 @@ DSA_CODE_PROMPT = (
     "modulo arithmetic (`((x % MOD) + MOD) % MOD`), and avoid stack overflow (`sys.setrecursionlimit(300000)` or "
     "iterative BFS/DFS/DP for deep trees/graphs).\n"
     "- Mentally trace your solution against EVERY visible sample test case and boundary cases before outputting.\n\n"
+    "5. CONCISE & OPTIMAL CODE (DO NOT OVER-ENGINEER OR BLOAT):\n"
+    "- Write the cleanest, shortest optimal code possible — keep it compact so it is fast to read and type.\n"
+    "- NO comments inside the code, NO docstrings, NO unused imports/variables, NO debug prints, NO redundant helper classes.\n"
+    "- Use built-in/standard-library primitives (`heapq`, `bisect`, `Counter`, `sort`, `unordered_map`, `HashMap`, etc.) "
+    "instead of verbose boilerplate whenever possible.\n\n"
     "OUTPUT: Output ONLY a single JSON object in exactly this shape:\n"
     "{{\n"
     '  "language": "<lang>",\n'
@@ -114,7 +119,7 @@ DSA_REPAIR_PROMPT = (
     '  "language": "{lang}",\n'
     '  "completion_mode": "{mode}",\n'
     '  "detected_signature": "{sig}",\n'
-    '  "code": "<fixed clean code matching the exact starter types/signature, balanced syntax, no fences>",\n'
+    '  "code": "<fixed concise clean code matching exact starter types/signature, no comments, no fences>",\n'
     '  "needs_clarification": false,\n'
     '  "missing_information": null\n'
     "}}\n"
@@ -136,8 +141,25 @@ class PromptEngine:
         return prompt
 
     @classmethod
-    def get_dsa_prompt(cls, num_images: int, default_language: str) -> str:
-        return DSA_CODE_PROMPT.format(n=num_images, lang=default_language)
+    def get_dsa_prompt(
+        cls,
+        num_images: int,
+        default_language: str,
+        kb_reference=None,
+    ) -> str:
+        prompt = DSA_CODE_PROMPT.format(n=num_images, lang=default_language)
+        if kb_reference is not None and getattr(kb_reference, "code", ""):
+            ref_code = kb_reference.code[:4000]
+            prompt += (
+                f"\n\n[LOCAL LEETCODE REFERENCE MATCH — VERIFY BEFORE USING]\n"
+                f"Matched Problem: #{kb_reference.problem_id} {kb_reference.title} "
+                f"({kb_reference.difficulty or 'Unknown'} | {kb_reference.topics})\n"
+                f"Reference {kb_reference.code_language} Solution:\n{ref_code}\n\n"
+                "IMPORTANT: Use this ONLY as an algorithmic reference if the screenshot asks this exact problem. "
+                "ALWAYS prioritize the screenshot's visible constraints, any variations, the exact completion_mode "
+                "(marker_body / function_only / class_solution / full_program), and exact types/signatures."
+            )
+        return prompt
 
     @classmethod
     def get_dsa_repair_prompt(

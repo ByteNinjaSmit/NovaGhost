@@ -64,6 +64,8 @@ class TestDsaPrompt(unittest.TestCase):
         self.assertIn('"detected_signature"', p)
         self.assertIn("marker_body", p)
         self.assertIn("List<Integer>", p)
+        self.assertIn("CONCISE & OPTIMAL CODE", p)
+        self.assertIn("NO comments inside the code", p)
         self.assertIn('"needs_clarification"', p)
 
 
@@ -190,6 +192,137 @@ class TestDetectorModifier(unittest.TestCase):
         for _ in range(3):
             det._on_click(10, 10, None, True)
         self.assertEqual(got, ["shift"])
+
+
+class TestLeetCodeKB(unittest.TestCase):
+    def _build_temp_kb(self, tmp_dir: str):
+        import json
+        import zipfile
+        from pathlib import Path
+        from engine.leetcode_kb import LeetCodeKB, build_kb_from_archives
+
+        root = Path(tmp_dir)
+        json_path = root / "merged_problems.json"
+        zip_path = root / "walkccc.zip"
+        db_path = root / "leetcode.db"
+
+        payload = {
+            "questions": [
+                {
+                    "problem_id": "1",
+                    "title": "Two Sum",
+                    "problem_slug": "two-sum",
+                    "difficulty": "Easy",
+                    "topics": ["Array", "Hash Table"],
+                    "description": "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.",
+                    "constraints": ["2 <= nums.length <= 10^4"],
+                },
+                {
+                    "problem_id": "146",
+                    "title": "LRU Cache",
+                    "problem_slug": "lru-cache",
+                    "difficulty": "Medium",
+                    "topics": ["Hash Table", "Linked List", "Design"],
+                    "description": "Design a data structure that follows the constraints of a Least Recently Used (LRU) cache.",
+                    "constraints": ["1 <= capacity <= 3000"],
+                },
+            ]
+        }
+        json_path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr(
+                "LeetCode-main/solutions/1. Two Sum/1.py",
+                "class Solution:\n  def twoSum(self, nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n      if target - x in seen:\n        return [seen[target - x], i]\n      seen[x] = i\n",
+            )
+            zf.writestr(
+                "LeetCode-main/solutions/1. Two Sum/1.cpp",
+                "class Solution {\n public:\n  vector<int> twoSum(vector<int>& nums, int target) {\n    return {};\n  }\n};\n",
+            )
+            zf.writestr(
+                "LeetCode-main/solutions/146. LRU Cache/146.py",
+                "class LRUCache:\n  def __init__(self, capacity: int):\n    self.cap = capacity\n",
+            )
+
+        stats = build_kb_from_archives(json_path, zip_path, db_path)
+        return stats, LeetCodeKB(db_path=db_path)
+
+    def test_build_and_find_best_match(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stats, kb = self._build_temp_kb(tmp)
+            self.assertEqual(stats["total_problems"], 2)
+            self.assertEqual(stats["with_solutions"], 2)
+            self.assertTrue(kb.is_available())
+            self.assertEqual(kb.count(), 2)
+
+            m_py = kb.find_best_match("1. Two Sum\nGiven an array of integers nums and an integer target", language="python")
+            self.assertIsNotNone(m_py)
+            self.assertEqual(m_py.problem_id, 1)
+            self.assertIn("def twoSum", m_py.code)
+
+            m_cpp = kb.find_best_match("1. Two Sum\nreturn indices of the two numbers", language="cpp")
+            self.assertIsNotNone(m_cpp)
+            self.assertEqual(m_cpp.code_language, "cpp")
+            self.assertIn("vector<int> twoSum", m_cpp.code)
+
+            m_desc = kb.find_best_match("Least Recently Used cache capacity design", language="python")
+            self.assertIsNotNone(m_desc)
+            self.assertEqual(m_desc.problem_id, 146)
+
+    def test_prompt_injects_kb_reference(self):
+        from engine.leetcode_kb import KBMatch
+        from network.prompt_engine import PromptEngine
+
+        kb_ref = KBMatch(
+            problem_id=1,
+            title="Two Sum",
+            slug="two-sum",
+            difficulty="Easy",
+            topics="Array, Hash Table",
+            description="Return indices of two numbers adding to target.",
+            constraints_text="2 <= nums.length <= 10^4",
+            code="class Solution:\n    def twoSum(self, nums, target):\n        seen = {}\n",
+            code_language="python",
+            score=12.0,
+        )
+        prompt = PromptEngine.get_dsa_prompt(1, "python", kb_reference=kb_ref)
+        self.assertIn("[LOCAL LEETCODE REFERENCE MATCH", prompt)
+        self.assertIn("#1 Two Sum", prompt)
+        self.assertIn("def twoSum", prompt)
+
+    def test_query_dsa_uses_kb_and_offline_fallback(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        from PIL import Image
+        from config import config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _, kb = self._build_temp_kb(tmp)
+            client, provider = _client('{"language":"python","code":"class Solution:\\n    pass"}')
+            client.leetcode_kb = kb
+            big_img = Image.new("RGB", (64, 64), "white")
+
+            old_kb_enabled = config.DSA_KB_ENABLED
+            config.DSA_KB_ENABLED = True
+            try:
+                with patch("network.api_client.extract_text_winrt_ocr", return_value="1. Two Sum\nGiven an array of integers nums"):
+                    ans = client.query_dsa([big_img])
+                self.assertIsNotNone(ans)
+                _, kwargs = provider.analyze_images.call_args
+                self.assertIn("[LOCAL LEETCODE REFERENCE MATCH", kwargs["prompt"])
+                self.assertIn("#1 Two Sum", kwargs["prompt"])
+
+                # Offline fallback when all providers return None
+                provider.analyze_images.return_value = None
+                with patch("network.api_client.extract_text_winrt_ocr", return_value="1. Two Sum\nGiven an array of integers nums"):
+                    offline_ans = client.query_dsa([big_img])
+                self.assertIsNotNone(offline_ans)
+                self.assertEqual(offline_ans.completion_mode, "kb_offline")
+                self.assertIn("def twoSum", offline_ans.code)
+            finally:
+                config.DSA_KB_ENABLED = old_kb_enabled
 
 
 if __name__ == "__main__":

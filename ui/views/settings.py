@@ -517,6 +517,36 @@ class PreferencesView(ctk.CTkFrame):
         self._chk_lock_dash.pack(side="left")
         row += 1
 
+        # Local LeetCode Knowledge Base controls
+        ctk.CTkLabel(
+            self._grid,
+            text="DSA Knowledge Base:",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        kb_frm = ctk.CTkFrame(self._grid, fg_color="transparent")
+        kb_frm.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        self._chk_dsa_kb = ctk.CTkCheckBox(
+            kb_frm, text="Use local LeetCode KB",
+            font=ctk.CTkFont(family="Segoe UI Variable", size=12),
+            fg_color=_COLORS["accent"], hover_color=_COLORS["accent_hover"]
+        )
+        if getattr(config, "DSA_KB_ENABLED", True):
+            self._chk_dsa_kb.select()
+        self._chk_dsa_kb.pack(side="left", padx=(0, 16))
+        self._btn_sync_kb = ctk.CTkButton(
+            kb_frm,
+            text="Sync LeetCode KB",
+            width=145,
+            height=30,
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            fg_color=_COLORS["accent"],
+            hover_color=_COLORS["accent_hover"],
+            command=self._sync_kb_clicked,
+        )
+        self._btn_sync_kb.pack(side="left")
+        row += 1
+
         # Coordinates setting
         ctk.CTkLabel(
             self._grid,
@@ -768,6 +798,7 @@ class PreferencesView(ctk.CTkFrame):
             config.CODE_OVERLAY_OPACITY = round(code_opacity, 2)
             config.CODE_CLICK_THROUGH = bool(self._chk_click_through.get())
             config.LOCK_DASHBOARD_WHEN_ACTIVE = bool(self._chk_lock_dash.get())
+            config.DSA_KB_ENABLED = bool(self._chk_dsa_kb.get())
 
             config.save_to_disk()
             if self.on_shortcut_changed:
@@ -778,3 +809,31 @@ class PreferencesView(ctk.CTkFrame):
             self._set_status(f"Failed to save: Invalid inputs ({e})")
         except Exception as e:
             self._set_status(f"Failed to save: {e}")
+
+    def _sync_kb_clicked(self) -> None:
+        """Download and rebuild the local LeetCode FTS5 knowledge base in the background."""
+        import threading
+        from engine.leetcode_kb import sync_kb_from_github
+
+        self._btn_sync_kb.configure(state="disabled", text="Syncing KB...")
+        self._set_status("Downloading LeetCode KB from GitHub...", False)
+
+        def _worker():
+            try:
+                stats = sync_kb_from_github(
+                    progress_cb=lambda msg: self.after(0, lambda m=msg: self._set_status(m, False))
+                )
+                summary = (
+                    f"✓ Synced LeetCode KB: {stats['total_problems']} problems "
+                    f"({stats['with_solutions']} solutions)."
+                )
+                self.after(0, lambda: self._set_status(summary, False))
+            except Exception as e:
+                self.after(0, lambda err=str(e): self._set_status(f"KB sync failed: {err}"))
+            finally:
+                self.after(
+                    0,
+                    lambda: self._btn_sync_kb.configure(state="normal", text="Sync LeetCode KB"),
+                )
+
+        threading.Thread(target=_worker, daemon=True).start()
