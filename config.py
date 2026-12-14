@@ -29,6 +29,7 @@ class Config:
     })
 
     OLLAMA_BASE_URL: str = "http://localhost:11434"
+    AUTO_OFFLINE_FALLBACK: bool = True
     
     # Fallback configuration.
     # Default fallback stays on Gemini (same GEMINI_API_KEY as primary) using a
@@ -124,6 +125,7 @@ class Config:
                 "FALLBACK_PROVIDER",
                 "FALLBACK_MODEL",
                 "OLLAMA_BASE_URL",
+                "AUTO_OFFLINE_FALLBACK",
                 "DEFAULT_DSA_LANGUAGE",
                 "DSA_PROVIDER",
                 "DSA_MODEL",
@@ -194,6 +196,7 @@ class Config:
                     "FALLBACK_PROVIDER": self.FALLBACK_PROVIDER,
                     "FALLBACK_MODEL": self.FALLBACK_MODEL,
                     "OLLAMA_BASE_URL": self.OLLAMA_BASE_URL,
+                    "AUTO_OFFLINE_FALLBACK": self.AUTO_OFFLINE_FALLBACK,
                     "DEFAULT_DSA_LANGUAGE": self.DEFAULT_DSA_LANGUAGE,
                     "DSA_PROVIDER": self.DSA_PROVIDER,
                     "DSA_MODEL": self.DSA_MODEL,

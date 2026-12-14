@@ -74,6 +74,7 @@ def _client(reply):
     cfg.ACTIVE_PROVIDER = "gemini"
     cfg.ACTIVE_MODEL = "m"
     cfg.FALLBACK_ENABLED = False
+    cfg.AUTO_OFFLINE_FALLBACK = False
     cfg.DEFAULT_DSA_LANGUAGE = "python"
     cfg.API_KEYS = {"gemini": "k"}
     client = ApiClient(cfg)
@@ -323,6 +324,209 @@ class TestLeetCodeKB(unittest.TestCase):
                 self.assertIn("def twoSum", offline_ans.code)
             finally:
                 config.DSA_KB_ENABLED = old_kb_enabled
+
+
+class TestOfflineOllamaAndAdvisor(unittest.TestCase):
+    def test_advisor_recommendations_by_hardware(self):
+        from engine.ollama_advisor import HardwareProfile, detect_hardware, recommend_ollama_models
+
+        rtx4070 = HardwareProfile("Intel i9-14900HX", 32, 31.7, "NVIDIA GeForce RTX 4070 Laptop GPU", 8.0)
+        rec = recommend_ollama_models(rtx4070)
+        self.assertEqual(rec["best_vision"], "qwen3-vl:8b")
+        self.assertEqual(rec["best_dsa_coder"], "qwen2.5-coder:14b")
+        self.assertTrue(any(s.model == "qwen2.5-coder:7b" for s in rec["recommended"]))
+
+        low_vram = HardwareProfile("Laptop CPU", 12, 16.0, "RTX 3050", 4.0)
+        rec_low = recommend_ollama_models(low_vram)
+        self.assertEqual(rec_low["best_vision"], "qwen3-vl:4b")
+        self.assertEqual(rec_low["best_dsa_coder"], "qwen2.5-coder:7b")
+
+        live_hw = detect_hardware()
+        self.assertGreater(live_hw.cpu_threads, 0)
+        self.assertGreater(live_hw.ram_gb, 0.0)
+
+    def test_ollama_provider_vision_and_text_coder_routing(self):
+        from unittest.mock import MagicMock
+        from network.api_client import OllamaVisionProvider
+
+        prov = OllamaVisionProvider()
+        img = _img("blue")
+
+        def _fake_get(url, timeout=3):
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json.return_value = {"models": [{"name": "qwen3-vl:8b"}, {"name": "qwen2.5-coder:14b"}]}
+            return resp
+
+        captured_payloads = []
+
+        def _fake_post(url, json=None, timeout=60):
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/api/show"):
+                if json["name"] == "qwen3-vl:8b":
+                    resp.json.return_value = {"capabilities": ["completion", "vision"]}
+                else:
+                    resp.json.return_value = {"capabilities": ["completion"]}
+                return resp
+            captured_payloads.append((timeout, json))
+            resp.json.return_value = {
+                "message": {"content": '<think>internal reasoning</think>\n{"language":"python","code":"print(1)"}'}
+            }
+            return resp
+
+        with patch("network.api_client.requests.get", side_effect=_fake_get), \
+             patch("network.api_client.requests.post", side_effect=_fake_post):
+            out_vlm = prov.analyze_images(
+                [img], "local", "qwen3-vl:8b", 20, prompt="ONLY raw JSON", max_tokens=4096
+            )
+            self.assertEqual(out_vlm, '{"language":"python","code":"print(1)"}')
+            vlm_timeout, vlm_body = captured_payloads[0]
+            self.assertGreaterEqual(vlm_timeout, 120)
+            self.assertEqual(vlm_body.get("format"), "json")
+            self.assertGreaterEqual(vlm_body["options"]["num_ctx"], 4096)
+            self.assertIn("images", vlm_body["messages"][0])
+
+            with patch("network.api_client.extract_text_winrt_ocr", return_value="Solve Two Sum"):
+                out_coder = prov.analyze_images(
+                    [img], "local", "qwen2.5-coder:14b", 20, prompt="ONLY raw JSON", max_tokens=4096
+                )
+            self.assertEqual(out_coder, '{"language":"python","code":"print(1)"}')
+            _, coder_body = captured_payloads[1]
+            self.assertNotIn("images", coder_body["messages"][0])
+            self.assertIn("Solve Two Sum", coder_body["messages"][0]["content"])
+
+    def test_dsa_candidates_routes_ollama_tags(self):
+        from network.api_client import ApiClient
+        from config import Config
+
+        cfg = Config.__new__(Config)
+        cfg.ACTIVE_PROVIDER = "gemini"
+        cfg.ACTIVE_MODEL = "gemini-2.5-flash-lite"
+        cfg.DSA_PROVIDER = ""
+        cfg.DSA_MODEL = "qwen2.5-coder:14b"
+        cfg.FALLBACK_ENABLED = True
+        cfg.FALLBACK_PROVIDER = "ollama"
+        cfg.FALLBACK_MODEL = "qwen3-vl:8b"
+        cfg.API_KEYS = {"gemini": "k", "ollama": "local"}
+        client = ApiClient(cfg)
+        self.assertEqual(
+            client._dsa_candidates(),
+            [("ollama", "qwen2.5-coder:14b"), ("ollama", "qwen3-vl:8b")],
+        )
+
+    def test_auto_offline_failover_on_connection_error(self):
+        import requests
+        from network.api_client import GeminiVisionProvider, OllamaVisionProvider
+
+        cfg = Config.__new__(Config)
+        cfg.ACTIVE_PROVIDER = "gemini"
+        cfg.ACTIVE_MODEL = "gemini-2.5-flash-lite"
+        cfg.DSA_PROVIDER = ""
+        cfg.DSA_MODEL = ""
+        cfg.FALLBACK_ENABLED = True
+        cfg.FALLBACK_PROVIDER = "gemini"
+        cfg.FALLBACK_MODEL = "gemini-2.5-flash"
+        cfg.AUTO_OFFLINE_FALLBACK = True
+        cfg.DSA_KB_ENABLED = False
+        cfg.DSA_TIMEOUT = 60
+        cfg.API_TIMEOUT = 20
+        cfg.DEFAULT_DSA_LANGUAGE = "python"
+        cfg.OLLAMA_BASE_URL = "http://localhost:11434"
+        cfg.API_KEYS = {"gemini": "fake-key", "ollama": "local"}
+
+        client = ApiClient(cfg)
+        mock_ollama = MagicMock(spec=OllamaVisionProvider)
+        mock_ollama.is_running.return_value = True
+        mock_ollama.list_models.return_value = ["qwen3-vl:8b", "qwen2.5-coder:14b"]
+        mock_ollama._is_vision_model.side_effect = lambda _u, m: "vl" in m
+
+        def _fake_ollama_reply(images, api_key, model, timeout, prompt=None, max_tokens=1536):
+            if max_tokens > 2048:
+                return '{"language":"python","completion_mode":"function_only","code":"def solve(x): return x"}'
+            return '{"question_category":"numerical_aptitude","assessment_format":"MCQ","option_label":"B","option_index":1,"total_options":4,"full_answer":"42","confidence":0.95,"needs_clarification":false}'
+
+        mock_ollama.analyze_images.side_effect = _fake_ollama_reply
+        client.providers["gemini"] = GeminiVisionProvider()
+        client.providers["ollama"] = mock_ollama
+
+        img = Image.new("RGB", (640, 480), "green")
+        fake_cache = MagicMock()
+        fake_cache.lookup.return_value = None
+
+        with patch("network.api_client.requests.post", side_effect=requests.exceptions.ConnectionError("DNS fail")), \
+             patch("network.api_client.get_perceptual_cache", return_value=fake_cache), \
+             patch("network.api_client.time.sleep") as mock_sleep:
+            # 1. Aptitude auto-fails over immediately on first ConnectionError to qwen3-vl:8b
+            formatted, multi = client.query_structured(img)
+            self.assertIsNotNone(multi)
+            self.assertIn("42", formatted)
+            mock_sleep.assert_not_called()
+            used_vlm = mock_ollama.analyze_images.call_args[0][2]
+            self.assertEqual(used_vlm, "qwen3-vl:8b")
+
+            # 2. DSA auto-fails over immediately on first ConnectionError to qwen2.5-coder:14b
+            mock_ollama.analyze_images.reset_mock()
+            ans = client.query_dsa([img])
+            self.assertIsNotNone(ans)
+            self.assertIn("def solve", ans.code)
+            mock_sleep.assert_not_called()
+            used_coder = mock_ollama.analyze_images.call_args[0][2]
+            self.assertEqual(used_coder, "qwen2.5-coder:14b")
+
+    def test_sanitize_unflattens_single_line_cpp_and_python(self):
+        one_line_cpp = (
+            "class Solution { public: vector<int> twoSum(vector<int>& nums, int target) { "
+            "unordered_map<int, int> seen; for (int i = 0; i < nums.size(); i++) { "
+            "int need = target - nums[i]; if (seen.count(need)) { return {seen[need], i}; } "
+            "seen[nums[i]] = i; } return {}; } };"
+        )
+        fmt_cpp = sanitize_dsa_code(one_line_cpp, language="cpp")
+        lines = fmt_cpp.splitlines()
+        self.assertGreaterEqual(len(lines), 8)
+        self.assertIn("for (int i = 0; i < nums.size(); i++) {", fmt_cpp)
+        self.assertIn("return {};", fmt_cpp)
+        self.assertIsNone(find_dsa_code_issue(fmt_cpp, "class_solution", "cpp"))
+
+        one_line_py = "class Solution: def solve(self, nums: List[int]) -> int: ans = 0; for x in nums: ans += x; return ans"
+        fmt_py = sanitize_dsa_code(one_line_py, language="python")
+        self.assertGreaterEqual(len(fmt_py.splitlines()), 4)
+        self.assertIn("def solve(self, nums: List[int]) -> int:", fmt_py)
+        self.assertIsNone(find_dsa_code_issue(fmt_py, "class_solution", "python"))
+
+        # Literal escaped newlines paired with single-line JSON also unescape
+        escaped = "def solve(n):\\n    return n * 2"
+        self.assertEqual(sanitize_dsa_code(escaped, language="python"), "def solve(n):\n    return n * 2")
+
+    def test_ollama_thinking_model_disables_format_json_and_sets_think_false(self):
+        from network.api_client import OllamaVisionProvider
+
+        prov = OllamaVisionProvider()
+        img = _img("red")
+        posted = []
+
+        def _fake_get(url, timeout=3):
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.json.return_value = {"models": [{"name": "qwen3-vl:8b"}]}
+            return resp
+
+        def _fake_post(url, json=None, timeout=60):
+            resp = MagicMock()
+            resp.status_code = 200
+            if url.endswith("/api/show"):
+                resp.json.return_value = {"capabilities": ["completion", "vision", "thinking"]}
+                return resp
+            posted.append(json)
+            resp.json.return_value = {"message": {"content": '{"language":"python","code":"def f():\\n    return 1"}'}}
+            return resp
+
+        with patch("network.api_client.requests.get", side_effect=_fake_get), \
+             patch("network.api_client.requests.post", side_effect=_fake_post):
+            out = prov.analyze_images([img], "local", "qwen3-vl:8b", 20, prompt="ONLY raw JSON", max_tokens=4096)
+        self.assertIsNotNone(out)
+        self.assertIs(posted[0].get("think"), False)
+        self.assertNotIn("format", posted[0])
 
 
 if __name__ == "__main__":

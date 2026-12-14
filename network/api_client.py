@@ -48,14 +48,325 @@ _MAIN_HARNESS_RE = re.compile(
 )
 
 
-def sanitize_dsa_code(code: str) -> str:
-    """Strips stray markdown fences and fixes double-escaped newlines if needed."""
+_PYTHON_LANGS = {"python", "py", "python3"}
+_BRACE_LANGS = {
+    "c", "cpp", "c++", "cc", "cxx", "java", "javascript", "js",
+    "typescript", "ts", "csharp", "cs", "c#", "go", "golang",
+    "rust", "rs", "kotlin", "kt", "swift", "php", "scala",
+}
+
+
+def _split_top_level_semicolons(src: str) -> List[str]:
+    parts: List[str] = []
+    buf: List[str] = []
+    depth = 0
+    in_str = None
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if in_str:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                buf.append(src[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            in_str = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth > 0:
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                parts.append(item)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _unflatten_brace_code(src: str) -> str:
+    """Formats flattened C++/Java/JS/etc. single-line code into standard 4-space indented lines."""
+    lines: List[str] = []
+    cur: List[str] = []
+    indent = 0
+    paren_depth = 0
+    in_str = None
+    in_line_comment = False
+    in_block_comment = False
+    n = len(src)
+    i = 0
+
+    def _flush(lvl: Optional[int] = None) -> None:
+        text = "".join(cur).strip()
+        cur.clear()
+        if text:
+            use_lvl = indent if lvl is None else max(0, lvl)
+            lines.append(("    " * use_lvl) + text)
+
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            cur.append(ch)
+            if ch == "\n":
+                _flush()
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_block_comment:
+            cur.append(ch)
+            if ch == "*" and nxt == "/":
+                cur.append("/")
+                _flush()
+                in_block_comment = False
+                i += 2
+                continue
+            if ch == "\n":
+                _flush()
+            i += 1
+            continue
+
+        if in_str:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < n:
+                cur.append(src[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+
+        if ch in ('"', "'", "`"):
+            in_str = ch
+            cur.append(ch)
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            cur.append("//")
+            in_line_comment = True
+            i += 2
+            continue
+
+        if ch == "/" and nxt == "*":
+            cur.append("/*")
+            in_block_comment = True
+            i += 2
+            continue
+
+        # Handle `#include <...>` / `#define ...` on one flattened line
+        if ch == "#" and not "".join(cur).strip():
+            j = i
+            while j < n and src[j] != "\n":
+                if src[j] in (">", '"') and j > i + 6:
+                    # `#include <vector>` or `#include "x.h"`
+                    rest_header = src[i:j + 1]
+                    if rest_header.lstrip().startswith("#include"):
+                        cur.append(rest_header)
+                        _flush()
+                        i = j + 1
+                        break
+                j += 1
+            else:
+                cur.append(src[i:j])
+                _flush()
+                i = j + (1 if j < n and src[j] == "\n" else 0)
+            continue
+
+        if ch == "\n":
+            _flush()
+            i += 1
+            continue
+
+        if ch == "(":
+            paren_depth += 1
+            cur.append(ch)
+            i += 1
+            continue
+
+        if ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+            cur.append(ch)
+            i += 1
+            continue
+
+        if ch == "{":
+            # Keep inline empty braces `{}` intact (e.g., `return {};` or `vec = {}`)
+            k = i + 1
+            while k < n and src[k] in " \t\r\n":
+                k += 1
+            if k < n and src[k] == "}":
+                cur.append("{}")
+                i = k + 1
+                continue
+            cur_text = "".join(cur).rstrip()
+            cur.clear()
+            prefix = (cur_text + " {") if cur_text else "{"
+            lines.append(("    " * indent) + prefix)
+            indent += 1
+            i += 1
+            continue
+
+        if ch == "}":
+            _flush()
+            indent = max(0, indent - 1)
+            k = i + 1
+            while k < n and src[k] in " \t\r\n":
+                k += 1
+            if k < n and src[k] == ";":
+                lines.append(("    " * indent) + "};")
+                i = k + 1
+            else:
+                lines.append(("    " * indent) + "}")
+                i += 1
+            continue
+
+        if ch == ":" and paren_depth == 0:
+            cur_tail = "".join(cur).strip()
+            if cur_tail in ("public", "private", "protected"):
+                cur.clear()
+                lines.append(("    " * max(0, indent - 1)) + cur_tail + ":")
+                i += 1
+                continue
+
+        if ch == ";" and paren_depth == 0:
+            cur.append(";")
+            _flush()
+            i += 1
+            continue
+
+        if ch in " \t\r" and not cur:
+            i += 1
+            continue
+
+        cur.append(ch)
+        i += 1
+
+    _flush()
+    return "\n".join(lines).strip()
+
+
+def _unflatten_python_code(src: str) -> str:
+    """Formats flattened single-line Python (semicolon/inline suites) into indented blocks if valid."""
+    if "\n" in src.strip():
+        return src
+    if not any(kw in src for kw in ("def ", "class ", "for ", "while ", "if ", ";")):
+        return src
+
+    out_lines: List[str] = []
+
+    def _find_suite_colon(text: str) -> int:
+        depth = 0
+        in_str = None
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if in_str:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+                i += 1
+                continue
+            if ch in ("'", '"'):
+                in_str = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}" and depth > 0:
+                depth -= 1
+            elif ch == ":" and depth == 0:
+                return i
+            i += 1
+        return -1
+
+    def _emit_suite(chunk: str, indent: int) -> None:
+        stripped = chunk.strip()
+        if not stripped:
+            return
+        # `class` and `def` suites span all trailing `;`-separated body statements
+        if stripped.startswith(("class ", "def ", "async def ")):
+            colon_idx = _find_suite_colon(stripped)
+            if colon_idx != -1 and stripped[colon_idx + 1:].strip():
+                out_lines.append(("    " * indent) + stripped[:colon_idx + 1].strip())
+                _emit_suite(stripped[colon_idx + 1:].strip(), indent + 1)
+                return
+
+        for stmt in _split_top_level_semicolons(stripped):
+            s = stmt.strip()
+            if not s:
+                continue
+            if s.startswith(("class ", "def ", "async def ", "if ", "elif ", "else:", "for ", "while ", "try:", "except", "finally:", "with ")):
+                colon_idx = _find_suite_colon(s)
+                if colon_idx != -1 and s[colon_idx + 1:].strip():
+                    out_lines.append(("    " * indent) + s[:colon_idx + 1].strip())
+                    _emit_suite(s[colon_idx + 1:].strip(), indent + 1)
+                    continue
+            out_lines.append(("    " * indent) + s)
+
+    _emit_suite(src.strip(), 0)
+    formatted = "\n".join(out_lines).strip()
+    if not formatted or formatted == src.strip():
+        return src
+    try:
+        compile(formatted, "<dsa_format>", "exec")
+        return formatted
+    except SyntaxError:
+        return src
+
+
+def format_dsa_code(code: str, language: str = "") -> str:
+    """Ensures squashed single-line code is deterministically expanded into readable multi-line formatting."""
+    if not code:
+        return ""
+    non_empty = [ln for ln in code.splitlines() if ln.strip()]
+    needs_expand = (
+        len(non_empty) == 1 and len(non_empty[0]) >= 55 and any(c in non_empty[0] for c in ("{", ";"))
+    ) or (
+        len(non_empty) <= 2 and any(len(ln) >= 120 and "{" in ln and ";" in ln for ln in non_empty)
+    )
+    if not needs_expand:
+        return code
+
+    lang = (language or "").strip().lower()
+    if lang in _PYTHON_LANGS or (not lang and code.lstrip().startswith(("def ", "class ")) and "{" not in code):
+        return _unflatten_python_code(code)
+    if lang in _BRACE_LANGS or ("{" in code and ("}" in code or ";" in code)):
+        return _unflatten_brace_code(code)
+    return code
+
+
+def sanitize_dsa_code(code: str, language: str = "") -> str:
+    """Strips stray markdown fences, unescapes newlines, and expands squashed single-line code."""
     if not code:
         return ""
     cleaned = _FENCE_RE.sub("", code.strip()).strip()
     if "\n" not in cleaned and "\\n" in cleaned:
         cleaned = cleaned.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
-    return cleaned
+    elif "\\n" in cleaned:
+        # Handle hybrid partial escaping outside quotes (lines starting/ending with literal \n)
+        non_empty = [ln for ln in cleaned.splitlines() if ln.strip()]
+        if len(non_empty) <= 2 and cleaned.count("\\n") >= 3:
+            cleaned = cleaned.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
+    return format_dsa_code(cleaned, language=language)
 
 
 def _balanced_brackets(code: str) -> Optional[str]:
@@ -240,6 +551,7 @@ class VisionProvider(ABC):
 class GeminiVisionProvider(VisionProvider):
     def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
                        prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
+        self._network_unreachable = False
         if not api_key:
             logger.warning("Gemini: Missing API Key.")
             return None
@@ -280,6 +592,10 @@ class GeminiVisionProvider(VisionProvider):
                     if reply:
                         return reply
             logger.error(f"Gemini API returned status {response.status_code}: {scrub_secrets(response.text)}")
+        except requests.exceptions.ConnectionError as e:
+            self._network_unreachable = True
+            self._last_error = "No internet connection"
+            logger.warning(f"Gemini unreachable (offline): {scrub_secrets(str(e))}")
         except Exception as e:
             logger.error(f"Gemini Vision call failed: {scrub_secrets(str(e))}")
         return None
@@ -288,6 +604,7 @@ class GeminiVisionProvider(VisionProvider):
 class OpenAiVisionProvider(VisionProvider):
     def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
                        prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
+        self._network_unreachable = False
         if not api_key:
             logger.warning("OpenAI: Missing API Key.")
             return None
@@ -318,6 +635,10 @@ class OpenAiVisionProvider(VisionProvider):
                     if reply:
                         return reply
             logger.error(f"OpenAI API returned status {response.status_code}: {response.text}")
+        except requests.exceptions.ConnectionError as e:
+            self._network_unreachable = True
+            self._last_error = "No internet connection"
+            logger.warning(f"OpenAI unreachable (offline): {e}")
         except Exception as e:
             logger.error(f"OpenAI Vision call failed: {e}")
         return None
@@ -326,6 +647,7 @@ class OpenAiVisionProvider(VisionProvider):
 class OpenRouterVisionProvider(VisionProvider):
     def analyze_images(self, images: List[Image.Image], api_key: str, model: str, timeout: int,
                        prompt: Optional[str] = None, max_tokens: int = GEN_MAX_TOKENS) -> Optional[str]:
+        self._network_unreachable = False
         if not api_key:
             logger.warning("OpenRouter: Missing API Key.")
             return None
@@ -358,16 +680,87 @@ class OpenRouterVisionProvider(VisionProvider):
                     if reply:
                         return reply
             logger.error(f"OpenRouter API returned status {response.status_code}: {response.text}")
+        except requests.exceptions.ConnectionError as e:
+            self._network_unreachable = True
+            self._last_error = "No internet connection"
+            logger.warning(f"OpenRouter unreachable (offline): {e}")
         except Exception as e:
             logger.error(f"OpenRouter Vision call failed: {e}")
         return None
 
 
 class OllamaVisionProvider(VisionProvider):
+    _TEXT_ONLY_HINTS = (
+        "qwen2.5-coder", "qwen3-coder", "deepseek-r1", "deepseek-coder",
+        "codellama", "starcoder", "codegemma", "codestral",
+    )
+    _VISION_HINTS = (
+        "-vl", "vl:", "llava", "moondream", "minicpm-v", "gemma3",
+        "vision", "bakllava", "pixtral", "granite3.2-vision",
+    )
+
     def __init__(self):
         self._pull_threads: dict = {}
         self._pull_status: dict = {}
+        self._capabilities_cache: dict = {}
+        self._thinking_cache: dict = {}
         self._last_error: str = ""
+
+    @staticmethod
+    def _strip_thinking_tags(text: str) -> str:
+        cleaned = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
+        return cleaned.strip()
+
+    def _inspect_model_caps(self, base_url: str, model: str) -> Tuple[Optional[bool], Optional[bool]]:
+        try:
+            r = requests.post(f"{base_url}/api/show", json={"name": model}, timeout=3)
+            if r.status_code == 200:
+                data = r.json()
+                caps = [str(c).lower() for c in (data.get("capabilities") or [])]
+                has_thinking = ("thinking" in caps) if caps else None
+                if caps:
+                    has_vision: Optional[bool] = "vision" in caps
+                else:
+                    model_info = data.get("model_info") or {}
+                    has_vision = True if any(
+                        "vision" in str(k).lower() or "projector" in str(k).lower()
+                        for k in model_info.keys()
+                    ) else None
+                if has_thinking is not None:
+                    self._thinking_cache[model] = has_thinking
+                if has_vision is not None:
+                    self._capabilities_cache[model] = has_vision
+                return has_vision, has_thinking
+        except Exception:
+            pass
+        return None, None
+
+    def _is_thinking_model(self, base_url: str, model: str) -> bool:
+        if model in self._thinking_cache:
+            return self._thinking_cache[model]
+        _, has_thinking = self._inspect_model_caps(base_url, model)
+        if has_thinking is not None:
+            return has_thinking
+        lower = (model or "").lower()
+        inferred = any(h in lower for h in ("-thinking", "deepseek-r1", "qwen3-vl", "qwen3:"))
+        self._thinking_cache[model] = inferred
+        return inferred
+
+    def _is_vision_model(self, base_url: str, model: str) -> bool:
+        if model in self._capabilities_cache:
+            return self._capabilities_cache[model]
+
+        has_vision, _ = self._inspect_model_caps(base_url, model)
+        if has_vision is not None:
+            return has_vision
+
+        lower = (model or "").lower()
+        if any(h in lower for h in self._VISION_HINTS):
+            return True
+        if any(h in lower for h in self._TEXT_ONLY_HINTS):
+            self._capabilities_cache[model] = False
+            return False
+        return True
 
     def is_running(self, base_url: str) -> bool:
         try:
@@ -460,21 +853,72 @@ class OllamaVisionProvider(VisionProvider):
             return None
 
         self._last_error = ""
-        try:
-            active_prompt = prompt or self.get_system_prompt()
-            payload = {
-                "model": model,
-                "messages": [{
+        req_timeout = max(int(timeout or 60), 120 if max_tokens > 2048 else 90)
+        active_prompt = prompt or self.get_system_prompt()
+        wants_json = any(
+            marker in active_prompt
+            for marker in ("ONLY raw JSON", "ONLY a single JSON object", "ONLY the raw JSON")
+        )
+
+        def _build_payload(with_vision: bool) -> Optional[dict]:
+            if with_vision:
+                msg = {
                     "role": "user",
                     "content": active_prompt,
-                    "images": [image_to_base64(img) for img in images]
-                }],
+                    "images": [image_to_base64(img) for img in images],
+                }
+            else:
+                ocr_text = (extract_text_winrt_ocr(images) or "").strip()
+                if not ocr_text:
+                    self._last_error = f"{model} needs vision or OCR text (none extracted)"
+                    return None
+                msg = {
+                    "role": "user",
+                    "content": (
+                        "[OCR EXTRACTED SCREEN CONTENT — USE THIS AS THE PROBLEM INPUT]\n"
+                        f"{ocr_text}\n\n{active_prompt}"
+                    ),
+                }
+            is_thinking = self._is_thinking_model(base_url, model)
+            body: Dict[str, Any] = {
+                "model": model,
+                "messages": [msg],
                 "stream": False,
-                "options": {"temperature": GEN_TEMPERATURE, "num_predict": max_tokens}
+                "keep_alive": "15m",
+                "options": {
+                    "temperature": GEN_TEMPERATURE,
+                    "num_predict": max_tokens,
+                    "num_ctx": 6144 if max_tokens > 2048 else 4096,
+                },
             }
-            r = requests.post(f"{base_url}/api/chat", json=payload, timeout=timeout)
+            if is_thinking:
+                # Disable chain-of-thought flood on Qwen3-VL / R1, and avoid format="json" deadlock
+                body["think"] = False
+            elif wants_json:
+                body["format"] = "json"
+            return body
+
+        try:
+            use_vision = self._is_vision_model(base_url, model)
+            payload = _build_payload(use_vision)
+            if payload is None:
+                return None
+
+            r = requests.post(f"{base_url}/api/chat", json=payload, timeout=req_timeout)
+            if (
+                r.status_code == 400
+                and use_vision
+                and any(tok in r.text.lower() for tok in ("vision", "image", "does not support", "missing data"))
+            ):
+                self._capabilities_cache[model] = False
+                payload = _build_payload(False)
+                if payload is None:
+                    return None
+                r = requests.post(f"{base_url}/api/chat", json=payload, timeout=req_timeout)
+
             if r.status_code == 200:
-                content = r.json().get("message", {}).get("content", "").strip()
+                msg_data = r.json().get("message", {}) or {}
+                content = self._strip_thinking_tags(msg_data.get("content", ""))
                 if content:
                     return content
             self._last_error = f"Ollama HTTP {r.status_code}"
@@ -553,6 +997,7 @@ class ApiClient:
         api_key = self.config.get_api_key(provider_name)
 
         raw_reply = None
+        cloud_network_down = False
         if not api_key:
             errors.append(f"No {provider_name} key")
         else:
@@ -566,6 +1011,9 @@ class ApiClient:
                     )
                     if raw_reply:
                         break
+                    if getattr(provider, "_network_unreachable", False) and provider_name != "ollama":
+                        cloud_network_down = True
+                        break
                     if attempt < max_attempts - 1:
                         # Exponential backoff: 0.5s, 1.0s
                         time.sleep(0.5 * (2 ** attempt))
@@ -577,19 +1025,37 @@ class ApiClient:
         if not raw_reply and self.config.FALLBACK_ENABLED:
             fb_name = self.config.FALLBACK_PROVIDER.lower()
             fb_model = self.config.FALLBACK_MODEL
-            fb_key = self.config.get_api_key(fb_name)
-            if not fb_key:
-                errors.append(f"No {fb_name} fallback key")
+            if cloud_network_down and fb_name != "ollama":
+                errors.append(f"Skipped offline {fb_name} fallback")
             else:
-                fb_provider = self.providers.get(fb_name)
-                if fb_provider:
-                    logger.warning(f"Using fallback provider: '{fb_name}' model '{fb_model}'")
-                    raw_reply = fb_provider.analyze_image(
-                        enhanced_image, fb_key, fb_model, self.config.API_TIMEOUT, prompt=custom_prompt
-                    )
-                    if not raw_reply:
-                        detail = getattr(fb_provider, "_last_error", "")
-                        errors.append(detail if detail else f"{fb_name}/{fb_model} failed")
+                fb_key = self.config.get_api_key(fb_name)
+                if not fb_key:
+                    errors.append(f"No {fb_name} fallback key")
+                else:
+                    fb_provider = self.providers.get(fb_name)
+                    if fb_provider:
+                        logger.warning(f"Using fallback provider: '{fb_name}' model '{fb_model}'")
+                        raw_reply = fb_provider.analyze_image(
+                            enhanced_image, fb_key, fb_model, self.config.API_TIMEOUT, prompt=custom_prompt
+                        )
+                        if not raw_reply:
+                            detail = getattr(fb_provider, "_last_error", "")
+                            errors.append(detail if detail else f"{fb_name}/{fb_model} failed")
+
+        # Automatic local Ollama failover when internet or cloud providers fail
+        if not raw_reply:
+            skip_models = []
+            if provider_name == "ollama":
+                skip_models.append(model)
+            if self.config.FALLBACK_ENABLED and self.config.FALLBACK_PROVIDER.lower() == "ollama":
+                skip_models.append(self.config.FALLBACK_MODEL)
+            offline_reply, _, _, offline_model = self._try_offline_ollama(
+                [enhanced_image], custom_prompt, self.config.API_TIMEOUT,
+                max_tokens=GEN_MAX_TOKENS, for_dsa=False, exclude_models=skip_models,
+            )
+            if offline_reply:
+                raw_reply = offline_reply
+                logger.info(f"Served aptitude response via offline local Ollama '{offline_model}'.")
 
         if not raw_reply:
             self._last_error = " | ".join(errors)
@@ -637,8 +1103,17 @@ class ApiClient:
 
     def _dsa_candidates(self) -> List[Tuple[str, str]]:
         """Ordered (provider, model) list for DSA coding, upgrading lite models automatically."""
-        dsa_prov = (getattr(self.config, "DSA_PROVIDER", "") or self.config.ACTIVE_PROVIDER).lower()
+        raw_dsa_prov = (getattr(self.config, "DSA_PROVIDER", "") or "").strip().lower()
         dsa_model = (getattr(self.config, "DSA_MODEL", "") or self.config.ACTIVE_MODEL).strip()
+        if "/" in dsa_model and not raw_dsa_prov:
+            maybe_prov, rest = dsa_model.split("/", 1)
+            if maybe_prov.lower() in {"gemini", "openai", "openrouter", "ollama"} and rest.strip():
+                raw_dsa_prov = maybe_prov.lower()
+                dsa_model = rest.strip()
+        if not raw_dsa_prov and ":" in dsa_model and self.config.ACTIVE_PROVIDER.lower() != "openrouter":
+            dsa_prov = "ollama"
+        else:
+            dsa_prov = raw_dsa_prov or self.config.ACTIVE_PROVIDER.lower()
         candidates: List[Tuple[str, str]] = []
 
         if not getattr(self.config, "DSA_MODEL", "") and dsa_prov == "gemini" and "lite" in dsa_model.lower():
@@ -661,9 +1136,10 @@ class ApiClient:
     def _parse_dsa_reply(self, raw_reply: str) -> CodeAnswer:
         parsed = parse_structured_json(raw_reply)
         if isinstance(parsed, dict) and "code" in parsed:
+            lang = str(parsed.get("language") or self.config.DEFAULT_DSA_LANGUAGE)
             return CodeAnswer(
-                language=str(parsed.get("language") or self.config.DEFAULT_DSA_LANGUAGE),
-                code=sanitize_dsa_code(str(parsed.get("code") or "")),
+                language=lang,
+                code=sanitize_dsa_code(str(parsed.get("code") or ""), language=lang),
                 completion_mode=str(parsed.get("completion_mode") or ""),
                 detected_signature=str(parsed.get("detected_signature") or ""),
                 needs_clarification=bool(parsed.get("needs_clarification", False)),
@@ -672,8 +1148,67 @@ class ApiClient:
         logger.warning("DSA reply was not JSON — treating whole reply as code.")
         return CodeAnswer(
             language=self.config.DEFAULT_DSA_LANGUAGE,
-            code=sanitize_dsa_code(raw_reply),
+            code=sanitize_dsa_code(raw_reply, language=self.config.DEFAULT_DSA_LANGUAGE),
         )
+
+    def _try_offline_ollama(
+        self,
+        images: List[Image.Image],
+        prompt: str,
+        timeout: int,
+        max_tokens: int = GEN_MAX_TOKENS,
+        for_dsa: bool = False,
+        exclude_models: Optional[List[str]] = None,
+    ) -> Tuple[Optional[str], Optional[VisionProvider], str, str]:
+        """Auto-failover to best locally installed Ollama model when cloud/internet is unavailable."""
+        if not getattr(self.config, "AUTO_OFFLINE_FALLBACK", True):
+            return None, None, "", ""
+        ollama = self.providers.get("ollama")
+        if not isinstance(ollama, OllamaVisionProvider) or not hasattr(ollama, "list_models"):
+            return None, None, "", ""
+        base_url = getattr(self.config, "OLLAMA_BASE_URL", "http://localhost:11434")
+        if not ollama.is_running(base_url):
+            return None, None, "", ""
+        installed = ollama.list_models(base_url) or []
+        if not installed:
+            return None, None, "", ""
+
+        preferred_order = (
+            [
+                "qwen2.5-coder:14b", "qwen2.5-coder:7b", "qwen3-vl:8b", "qwen2.5vl:7b",
+                "qwen3:8b", "deepseek-r1:8b", "qwen3-vl:4b", "gemma3:4b",
+            ]
+            if for_dsa
+            else [
+                "qwen3-vl:8b", "qwen2.5vl:7b", "qwen3-vl:4b", "gemma3:4b",
+                "minicpm-v", "llava", "moondream",
+            ]
+        )
+        fb_model = getattr(self.config, "FALLBACK_MODEL", "").strip()
+        if not for_dsa and getattr(self.config, "FALLBACK_PROVIDER", "").lower() == "ollama" and fb_model:
+            preferred_order = [fb_model] + preferred_order
+
+        chosen: List[str] = []
+        seen = set(exclude_models or [])
+        for pref in preferred_order:
+            pref_base = pref.split(":")[0]
+            for inst in installed:
+                if (inst == pref or inst.startswith(pref_base + ":")) and inst not in seen:
+                    seen.add(inst)
+                    chosen.append(inst)
+        for inst in installed:
+            if inst not in seen and (for_dsa or ollama._is_vision_model(base_url, inst)):
+                seen.add(inst)
+                chosen.append(inst)
+
+        for cand_model in chosen:
+            logger.warning(f"Auto offline failover -> Ollama '{cand_model}'")
+            reply = ollama.analyze_images(
+                images, "local", cand_model, timeout, prompt=prompt, max_tokens=max_tokens
+            )
+            if reply:
+                return reply, ollama, "local", cand_model
+        return None, None, "", ""
 
     def query_dsa(self, images: List[Image.Image]) -> Optional[CodeAnswer]:
         """Solves a DSA problem spanning one or more screenshots; None on total failure."""
@@ -710,8 +1245,13 @@ class ApiClient:
         winning_provider = None
         winning_key = ""
         winning_model = ""
+        cloud_network_down = False
 
+        tried_ollama_models: List[str] = []
         for idx, (prov_name, model) in enumerate(self._dsa_candidates()):
+            if cloud_network_down and prov_name != "ollama":
+                errors.append(f"Skipped offline {prov_name}/{model}")
+                continue
             api_key = self.config.get_api_key(prov_name)
             if not api_key:
                 errors.append(f"No {prov_name} key")
@@ -729,12 +1269,27 @@ class ApiClient:
                 if raw_reply:
                     winning_provider, winning_key, winning_model = provider, api_key, model
                     break
+                if getattr(provider, "_network_unreachable", False) and prov_name != "ollama":
+                    cloud_network_down = True
+                    break
                 if attempt < max_attempts - 1:
                     time.sleep(0.5 * (2 ** attempt))
             if raw_reply:
                 break
+            if prov_name == "ollama":
+                tried_ollama_models.append(model)
             detail = getattr(provider, "_last_error", "")
             errors.append(detail if detail else f"{prov_name}/{model} failed")
+
+        if not raw_reply:
+            offline_reply, off_prov, off_key, off_model = self._try_offline_ollama(
+                enhanced_images, prompt, timeout,
+                max_tokens=GEN_MAX_TOKENS_DSA, for_dsa=True, exclude_models=tried_ollama_models,
+            )
+            if offline_reply:
+                raw_reply = offline_reply
+                winning_provider, winning_key, winning_model = off_prov, off_key, off_model
+                logger.info(f"DSA solved via offline local Ollama '{off_model}'.")
 
         if not raw_reply:
             if kb_match is not None and kb_match.score >= 2.0 and kb_match.code:

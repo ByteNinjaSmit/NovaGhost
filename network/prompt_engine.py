@@ -94,17 +94,17 @@ DSA_CODE_PROMPT = (
     "modulo arithmetic (`((x % MOD) + MOD) % MOD`), and avoid stack overflow (`sys.setrecursionlimit(300000)` or "
     "iterative BFS/DFS/DP for deep trees/graphs).\n"
     "- Mentally trace your solution against EVERY visible sample test case and boundary cases before outputting.\n\n"
-    "5. CONCISE & OPTIMAL CODE (DO NOT OVER-ENGINEER OR BLOAT):\n"
-    "- Write the cleanest, shortest optimal code possible — keep it compact so it is fast to read and type.\n"
+    "5. CONCISE & OPTIMAL CODE (MULTI-LINE FORMATTED — NEVER SINGLE-LINE):\n"
+    "- Write the cleanest, optimal algorithm using standard-library primitives (`heapq`, `bisect`, `Counter`, `sort`, `unordered_map`, `HashMap`, etc.).\n"
     "- NO comments inside the code, NO docstrings, NO unused imports/variables, NO debug prints, NO redundant helper classes.\n"
-    "- Use built-in/standard-library primitives (`heapq`, `bisect`, `Counter`, `sort`, `unordered_map`, `HashMap`, etc.) "
-    "instead of verbose boilerplate whenever possible.\n\n"
+    "- ALWAYS format code across MULTIPLE LINES with clean 4-space indentation (or exact matching indent for `marker_body`).\n"
+    "- NEVER flatten, minify, or put an entire function/class or multiple statements onto a single line — every statement, loop, conditional, and brace block MUST sit on its own indented line separated by `\\n` newlines.\n\n"
     "OUTPUT: Output ONLY a single JSON object in exactly this shape:\n"
     "{{\n"
     '  "language": "<lang>",\n'
     '  "completion_mode": "marker_body" | "function_only" | "class_solution" | "full_program",\n'
     '  "detected_signature": "<exact starter signature or marker found in screenshot, or full_program>",\n'
-    '  "code": "<exact clean code only — no markdown fences, no prose, no explanations>",\n'
+    '  "code": "<exact clean multi-line indented code with \\n newlines — never single-line, no fences, no prose>",\n'
     '  "needs_clarification": false,\n'
     '  "missing_information": null\n'
     "}}\n\n"
@@ -119,7 +119,7 @@ DSA_REPAIR_PROMPT = (
     '  "language": "{lang}",\n'
     '  "completion_mode": "{mode}",\n'
     '  "detected_signature": "{sig}",\n'
-    '  "code": "<fixed concise clean code matching exact starter types/signature, no comments, no fences>",\n'
+    '  "code": "<fixed concise multi-line indented code matching exact starter types/signature, no comments, no fences>",\n'
     '  "needs_clarification": false,\n'
     '  "missing_information": null\n'
     "}}\n"

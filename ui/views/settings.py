@@ -4,6 +4,7 @@ import customtkinter as ctk
 from typing import Callable
 
 from config import config
+from engine.ollama_advisor import format_hardware_summary, recommend_ollama_models
 from utils.keys import parse_win32_hotkey
 
 logger = logging.getLogger("PreferencesView")
@@ -220,7 +221,7 @@ class PreferencesView(ctk.CTkFrame):
         self._ent_ollama_install = ctk.CTkEntry(
             ollama_btn_frm,
             font=ctk.CTkFont(family="Consolas"),
-            placeholder_text="e.g. moondream, llava, llava-phi3",
+            placeholder_text="e.g. qwen3-vl:8b, qwen2.5vl:7b, qwen2.5-coder:14b",
             fg_color=_COLORS["bg"],
             border_color=_COLORS["border"],
             height=32,
@@ -241,6 +242,54 @@ class PreferencesView(ctk.CTkFrame):
             command=self._install_ollama_model
         )
         btn_install.grid(row=0, column=1, sticky="e")
+        row += 1
+
+        # Hardware-recommended offline presets
+        rec = recommend_ollama_models()
+        self._offline_best_vision = rec["best_vision"]
+        preset_labels = [
+            f"{spec.model} ({spec.role}, {spec.size_gb:.1f} GB)"
+            for spec in rec["recommended"]
+        ]
+        ctk.CTkLabel(
+            self._grid,
+            text=f"Offline Presets ({format_hardware_summary(rec['hardware'])}):",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=11),
+            text_color=_COLORS["muted"],
+            wraplength=280,
+            justify="left",
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        preset_frm = ctk.CTkFrame(self._grid, fg_color="transparent")
+        preset_frm.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        preset_frm.grid_columnconfigure(0, weight=1)
+        self._opt_offline_preset = ctk.CTkOptionMenu(
+            preset_frm,
+            values=preset_labels,
+            fg_color=_COLORS["bg"],
+            button_color=_COLORS["bg"],
+            button_hover_color=_COLORS["border"],
+            dropdown_fg_color=_COLORS["surface"],
+            dropdown_hover_color=_COLORS["border"],
+            dropdown_text_color=_COLORS["text"],
+            font=ctk.CTkFont(family="Consolas", size=11),
+            height=32,
+            corner_radius=8,
+        )
+        self._opt_offline_preset.set(preset_labels[0])
+        self._opt_offline_preset.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ctk.CTkButton(
+            preset_frm,
+            text="Pull Preset",
+            height=32,
+            width=90,
+            fg_color="#1E1C2E",
+            hover_color=_COLORS["border"],
+            border_width=1,
+            border_color=_COLORS["border"],
+            text_color=_COLORS["accent"],
+            corner_radius=8,
+            command=self._pull_selected_preset,
+        ).grid(row=0, column=1, sticky="e")
         row += 1
 
         # Fallback Configurations
@@ -394,7 +443,7 @@ class PreferencesView(ctk.CTkFrame):
 
         self._ent_dsa_model, row = self._add_entry_row(
             row, "DSA Coding Model (blank = auto-best):",
-            getattr(config, "DSA_MODEL", ""), "e.g. gemini-2.5-pro (blank = auto)"
+            getattr(config, "DSA_MODEL", ""), "e.g. gemini-2.5-pro or qwen2.5-coder:14b"
         )
 
         # Code overlay hide/recall shortcut
@@ -515,6 +564,24 @@ class PreferencesView(ctk.CTkFrame):
         if getattr(config, "LOCK_DASHBOARD_WHEN_ACTIVE", True):
             self._chk_lock_dash.select()
         self._chk_lock_dash.pack(side="left")
+        row += 1
+
+        # Auto-offline failover switch
+        ctk.CTkLabel(
+            self._grid,
+            text="Offline Auto-Failover:",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        self._chk_auto_offline = ctk.CTkCheckBox(
+            self._grid,
+            text="Auto-switch to local Ollama when no internet",
+            font=ctk.CTkFont(family="Segoe UI Variable", size=12),
+            fg_color=_COLORS["accent"], hover_color=_COLORS["accent_hover"]
+        )
+        if getattr(config, "AUTO_OFFLINE_FALLBACK", True):
+            self._chk_auto_offline.select()
+        self._chk_auto_offline.grid(row=row, column=1, padx=15, pady=12, sticky="w")
         row += 1
 
         # Local LeetCode Knowledge Base controls
@@ -639,11 +706,19 @@ class PreferencesView(ctk.CTkFrame):
         self._opt_ollama_model.set(models[0])
         self._set_status(f"{len(models)} model(s) found. Select one.", is_error=False)
 
+    def _pull_selected_preset(self) -> None:
+        sel = self._opt_offline_preset.get().strip()
+        model = sel.split(" (", 1)[0].strip() if sel else ""
+        if model:
+            self._ent_ollama_install.delete(0, "end")
+            self._ent_ollama_install.insert(0, model)
+            self._install_ollama_model()
+
     def _install_ollama_model(self) -> None:
         from network.api_client import get_ollama_provider
         model = self._ent_ollama_install.get().strip()
         if not model:
-            self._set_status("Type a model name to install (e.g. moondream, llava).")
+            self._set_status("Type a model name to install (e.g. qwen3-vl:8b, qwen2.5-coder:14b).")
             return
         base_url = self._ent_ollama_url.get().strip() or "http://localhost:11434"
         op = get_ollama_provider()
@@ -745,8 +820,9 @@ class PreferencesView(ctk.CTkFrame):
             config.ACTIVE_PROVIDER = self._opt_provider.get().strip()
             if config.ACTIVE_PROVIDER == "ollama":
                 ollama_sel = self._opt_ollama_model.get().strip()
-                skip = {"(click Refresh)", "(no models installed)", "Ollama not running"}
-                config.ACTIVE_MODEL = ollama_sel if ollama_sel not in skip else "moondream"
+                skip = {"(click Load)", "(click Refresh)", "(no models installed)", "Ollama not running"}
+                default_offline = getattr(self, "_offline_best_vision", "qwen3-vl:8b")
+                config.ACTIVE_MODEL = ollama_sel if ollama_sel not in skip else default_offline
             else:
                 config.ACTIVE_MODEL = self._ent_model.get().strip()
 
@@ -798,6 +874,7 @@ class PreferencesView(ctk.CTkFrame):
             config.CODE_OVERLAY_OPACITY = round(code_opacity, 2)
             config.CODE_CLICK_THROUGH = bool(self._chk_click_through.get())
             config.LOCK_DASHBOARD_WHEN_ACTIVE = bool(self._chk_lock_dash.get())
+            config.AUTO_OFFLINE_FALLBACK = bool(self._chk_auto_offline.get())
             config.DSA_KB_ENABLED = bool(self._chk_dsa_kb.get())
 
             config.save_to_disk()

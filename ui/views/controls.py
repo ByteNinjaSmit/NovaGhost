@@ -113,7 +113,18 @@ class ControlsView(ctk.CTkFrame):
         kb_cnt = LeetCodeKB().count()
         kb_lbl = f"{kb_cnt} LeetCode problems indexed" if kb_cnt else "Not synced (sync in Preferences)"
         dsa_model_lbl = getattr(config, "DSA_MODEL", "") or "Auto-best (upgrades lite models to Pro/Flash for DSA)"
+        offline_lbl = (
+            "enabled (auto-switches to local Ollama + LeetCode KB if offline)"
+            if getattr(config, "AUTO_OFFLINE_FALLBACK", True)
+            else "disabled"
+        )
+        fb_lbl = (
+            f"{config.FALLBACK_PROVIDER}/{config.FALLBACK_MODEL}"
+            if getattr(config, "FALLBACK_ENABLED", True)
+            else "off"
+        )
         for note in [
+            f"Active provider: {config.ACTIVE_PROVIDER}/{config.ACTIVE_MODEL} | Fallback: {fb_lbl} | Offline failover: {offline_lbl}.",
             f"Default DSA language when none is detected: {config.DEFAULT_DSA_LANGUAGE} | DSA model: {dsa_model_lbl}",
             f"Local DSA Knowledge Base: {kb_lbl}.",
             "Buffer clears automatically after a successful DSA solve.",
