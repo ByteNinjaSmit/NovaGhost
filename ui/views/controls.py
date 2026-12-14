@@ -12,6 +12,13 @@ _COLORS = {
     "green":    "#10B981",
 }
 
+_XBTN_LABELS = {
+    "dsa_add": "add DSA shot",
+    "dsa_solve": "solve DSA",
+    "cycle_model": "cycle AI model",
+    "mcq": "solve MCQ",
+}
+
 
 class ControlsView(ctk.CTkFrame):
     """Reference card for every gesture and hotkey the engine responds to."""
@@ -20,6 +27,13 @@ class ControlsView(ctk.CTkFrame):
         super().__init__(parent, fg_color="transparent", **kwargs)
         self.handler = handler
         self._rows = []
+        self._build()
+
+    def on_show(self) -> None:
+        """Rebuilds the card on tab focus so edits saved in Preferences show immediately."""
+        for child in self.winfo_children():
+            child.destroy()
+        self._rows.clear()
         self._build()
 
     def _build(self) -> None:
@@ -53,7 +67,7 @@ class ControlsView(ctk.CTkFrame):
         self._row(scroll, "Alt + triple-tap", "Solve from all buffered screenshots, show code overlay")
         self._row(scroll, "Ctrl + triple-tap", "Cycle the active AI model (toast shows the new model)")
 
-        self._section(scroll, "CODE OVERLAY  (keyboard — browser-suppressed)")
+        self._section(scroll, "CODE OVERLAY & DSA  (keyboard — browser-suppressed)")
         self._row(scroll, config.CODE_HIDE_SHORTCUT, "Hide / recall the code overlay (keeps the answer)")
         self._row(scroll, config.CODE_CLEAR_SHORTCUT, "Clear the overlay and empty the screenshot buffer")
         if getattr(config, "CODE_COPY_SHORTCUT", ""):
@@ -62,21 +76,47 @@ class ControlsView(ctk.CTkFrame):
             self._row(scroll, config.DSA_ADD_SHORTCUT, "Add DSA screenshot to buffer (no mouse click needed)")
         if getattr(config, "DSA_SOLVE_SHORTCUT", ""):
             self._row(scroll, config.DSA_SOLVE_SHORTCUT, "Solve DSA from buffered screenshots (no Alt+click)")
-        if getattr(config, "XBUTTON1_ACTION", "") or getattr(config, "XBUTTON2_ACTION", ""):
-            self._row(scroll, "Mouse Side Buttons", "Suppressed XButton1 = add shot, XButton2 = solve DSA")
+        if getattr(config, "MODEL_CYCLE_SHORTCUT", ""):
+            self._row(scroll, config.MODEL_CYCLE_SHORTCUT, "Cycle the active AI model via keyboard")
+        if getattr(config, "CODE_CLICK_THROUGH_SHORTCUT", ""):
+            self._row(scroll, config.CODE_CLICK_THROUGH_SHORTCUT, "Toggle code overlay click-through mode")
+        if getattr(config, "CODE_OPACITY_UP_SHORTCUT", ""):
+            self._row(scroll, config.CODE_OPACITY_UP_SHORTCUT, "Increase code overlay opacity (+10%, less transparent)")
+        if getattr(config, "CODE_OPACITY_DOWN_SHORTCUT", ""):
+            self._row(scroll, config.CODE_OPACITY_DOWN_SHORTCUT, "Decrease code overlay opacity (-10%, more transparent)")
+        if getattr(config, "CODE_SCROLL_UP_SHORTCUT", ""):
+            self._row(scroll, config.CODE_SCROLL_UP_SHORTCUT, "Scroll code overlay up (keyboard — no mouse needed)")
+        if getattr(config, "CODE_SCROLL_DOWN_SHORTCUT", ""):
+            self._row(scroll, config.CODE_SCROLL_DOWN_SHORTCUT, "Scroll code overlay down (keyboard — no mouse needed)")
+
+        xb1 = (getattr(config, "XBUTTON1_ACTION", "") or "").strip().lower()
+        xb2 = (getattr(config, "XBUTTON2_ACTION", "") or "").strip().lower()
+        xb_parts = []
+        if xb1 in _XBTN_LABELS:
+            xb_parts.append(f"XButton1 = {_XBTN_LABELS[xb1]}")
+        if xb2 in _XBTN_LABELS:
+            xb_parts.append(f"XButton2 = {_XBTN_LABELS[xb2]}")
+        if xb_parts:
+            self._row(scroll, "Mouse Side Buttons", "Suppressed " + ", ".join(xb_parts))
 
         self._section(scroll, "WINDOW")
-        self._row(scroll, config.GLOBAL_SHORTCUT, "Show / hide this dashboard")
+        if getattr(config, "LOCK_DASHBOARD_WHEN_ACTIVE", True):
+            dash_desc = "Show / hide dashboard on standby (locked while engine is active; use Tray icon)"
+        else:
+            dash_desc = "Show / hide this dashboard"
+        self._row(scroll, config.GLOBAL_SHORTCUT, dash_desc)
 
         self._section(scroll, "NOTES")
+        ct_state = "enabled (clicks pass through)" if getattr(config, "CODE_CLICK_THROUGH", False) else "disabled (drag header to move, drag right/bottom edge or ⌟ corner to resize)"
+        op_pct = int(round(float(getattr(config, "CODE_OVERLAY_OPACITY", 0.50)) * 100))
+        dsa_model_lbl = getattr(config, "DSA_MODEL", "") or "Auto-best (upgrades lite models to Pro/Flash for DSA)"
         for note in [
-            f"Default DSA language when none is detected: {config.DEFAULT_DSA_LANGUAGE}",
+            f"Default DSA language when none is detected: {config.DEFAULT_DSA_LANGUAGE} | DSA model: {dsa_model_lbl}",
             "Buffer clears automatically after a successful DSA solve.",
-            "Code overlay scrolls with the mouse wheel (Shift+wheel = horizontal); it never auto-closes.",
-            "Overlay is click-through (WS_EX_TRANSPARENT) & alpha-toggled so clicks/hide never steal focus.",
-            "Single-key suppressed shortcuts (e.g. F8 / F9 / F10) are supported in settings.json.",
+            f"Code overlay opens at half-screen width and {op_pct}% opacity; scrolls with mouse wheel or keyboard shortcuts and never auto-closes.",
+            f"Click-through (WS_EX_TRANSPARENT) is {ct_state}; hide/recall toggles alpha (0 <-> {op_pct}%) with zero ShowWindow focus change.",
+            "Single-key suppressed shortcuts (e.g. F8 / F9 / F10) and modifier combos are configurable in Preferences / settings.json.",
             "Shift / Ctrl triple-taps skip the solve cooldown; the plain aptitude tap uses it.",
-            "Shortcuts are editable in Preferences / settings.json.",
         ]:
             self._note(scroll, note)
 

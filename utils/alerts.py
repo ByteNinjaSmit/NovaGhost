@@ -5,6 +5,7 @@ from engine.win_stealth import (
     IS_WIN32,
     prepare_no_activate_toplevel,
     scrub_tk_focus,
+    set_overlay_visible,
     show_no_activate,
     uninstall_subclass,
 )
@@ -106,6 +107,163 @@ class NotificationManager:
         except Exception as e:
             logger.debug(f"Could not spawn custom Tkinter toast: {e}")
         print(f"\n*** ALERT ({title}) ***: {message}\n")
+
+
+_TOAST_DOT_COLORS = {
+    "info": "#10B981",
+    "warn": "#F59E0B",
+    "error": "#EF4444",
+}
+
+
+class StealthToastWindow:
+    """
+    Tiny prewarmed, click-through, capture-excluded status pill.
+    Toggles via LWA_ALPHA (0 <-> 195) so action confirmations never steal focus,
+    trigger ShowWindow, or cause browser mouseleave.
+    """
+
+    def __init__(self, config, parent=None):
+        self.config = config
+        self.parent = parent
+        self._win: Optional[tk.Toplevel] = None
+        self._hwnd: int = 0
+        self._dot: Optional[tk.Label] = None
+        self._lbl: Optional[tk.Label] = None
+        self._hide_timer = None
+        self._mapped = False
+        self._visible = False
+
+    def _build(self) -> None:
+        self._win = tk.Toplevel(self.parent) if self.parent else tk.Tk()
+        self._win.withdraw()
+        self._win.overrideredirect(True)
+        self._win.attributes("-topmost", True)
+        self._win.configure(bg="#0E1017")
+
+        border = tk.Frame(self._win, bg="#6366F1", padx=1, pady=1)
+        border.pack(fill="both", expand=True)
+        inner = tk.Frame(border, bg="#0E1017", padx=12, pady=6)
+        inner.pack(fill="both", expand=True)
+
+        self._dot = tk.Label(inner, text="●", font=("Segoe UI", 9, "bold"), fg="#10B981", bg="#0E1017")
+        self._dot.pack(side="left", padx=(0, 8))
+        self._lbl = tk.Label(
+            inner, text="", font=("Segoe UI", 9, "bold"), fg="#F3F4F6", bg="#0E1017", anchor="w"
+        )
+        self._lbl.pack(side="left", fill="x", expand=True)
+
+        scrub_tk_focus(self._win)
+        exclude = not getattr(self.config, "DISABLE_CAPTURE_PROTECTION", False)
+        self._hwnd = prepare_no_activate_toplevel(self._win, exclude_capture=exclude, click_through=True)
+
+    def prewarm(self) -> None:
+        if self._win is not None and self._win.winfo_exists():
+            return
+        self._build()
+        if IS_WIN32 and self._hwnd and not self._mapped:
+            exclude = not getattr(self.config, "DISABLE_CAPTURE_PROTECTION", False)
+            set_overlay_visible(self._hwnd, False, alpha=195, click_through=True)
+            show_no_activate(self._hwnd, exclude_capture=exclude)
+            set_overlay_visible(self._hwnd, False, alpha=195, click_through=True)
+            self._mapped = True
+
+    def show(self, message: str, level: str = "info", duration_ms: int = 1400) -> None:
+        try:
+            if self._win is None or not self._win.winfo_exists():
+                self.prewarm()
+            if self._hide_timer and self._win is not None:
+                try:
+                    self._win.after_cancel(self._hide_timer)
+                except Exception:
+                    pass
+                self._hide_timer = None
+
+            color = _TOAST_DOT_COLORS.get(level, _TOAST_DOT_COLORS["info"])
+            self._dot.configure(fg=color)
+            self._lbl.configure(text=message)
+
+            sw = max(800, self._win.winfo_screenwidth())
+            w = min(400, max(210, len(message) * 8 + 52))
+            h = 34
+            x = sw - w - 24
+            y = 24
+            self._win.geometry(f"{w}x{h}+{x}+{y}")
+
+            self._visible = True
+            if IS_WIN32 and self._hwnd:
+                if not self._mapped:
+                    exclude = not getattr(self.config, "DISABLE_CAPTURE_PROTECTION", False)
+                    show_no_activate(self._hwnd, exclude_capture=exclude)
+                    self._mapped = True
+                set_overlay_visible(self._hwnd, True, alpha=195, click_through=True)
+            else:
+                self._win.deiconify()
+
+            self._hide_timer = self._win.after(max(400, int(duration_ms)), self.hide)
+        except Exception as e:
+            logger.debug(f"StealthToast show failed: {e}")
+
+    def hide(self) -> None:
+        self._visible = False
+        self._hide_timer = None
+        if self._win is None:
+            return
+        if IS_WIN32 and self._hwnd:
+            set_overlay_visible(self._hwnd, False, alpha=195, click_through=True)
+        else:
+            try:
+                self._win.withdraw()
+            except Exception:
+                pass
+
+    def destroy(self) -> None:
+        if self._hide_timer and self._win is not None:
+            try:
+                self._win.after_cancel(self._hide_timer)
+            except Exception:
+                pass
+            self._hide_timer = None
+        if self._hwnd:
+            uninstall_subclass(self._hwnd)
+            self._hwnd = 0
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except Exception:
+                pass
+            self._win = None
+
+
+class StealthToastController:
+    """Thread-safe facade for firing stealth action toasts from worker/hook threads."""
+
+    def __init__(self, config, parent=None):
+        self.config = config
+        self.parent = parent
+        self._window = StealthToastWindow(config, parent=parent)
+
+    def _run(self, fn, *args) -> None:
+        try:
+            if self.parent:
+                self.parent.after(0, lambda: fn(*args))
+        except Exception as e:
+            logger.debug(f"StealthToast dispatch failed: {e}")
+
+    def prewarm(self) -> None:
+        self._run(self._window.prewarm)
+
+    def show(self, message: str, level: str = "info", duration_ms: int = 1400) -> None:
+        if not getattr(self.config, "STEALTH_TOAST_ENABLED", True):
+            return
+        logger.info(f"[StealthToast:{level}] {message}")
+        self._run(self._window.show, message, level, duration_ms)
+
+    def hide(self) -> None:
+        self._run(self._window.hide)
+
+    def destroy(self) -> None:
+        self._run(self._window.destroy)
 
     def notify_activation_success(self, username: str):
         self.send_notification(

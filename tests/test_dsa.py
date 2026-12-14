@@ -13,7 +13,13 @@ from config import Config
 from engine.detector import InputDetector
 from engine.dsa_buffer import DsaBuffer
 from engine.schemas import CodeAnswer
-from network.api_client import ApiClient, GEN_MAX_TOKENS_DSA
+from network.api_client import (
+    ApiClient,
+    GEN_MAX_TOKENS_DSA,
+    GeminiVisionProvider,
+    find_dsa_code_issue,
+    sanitize_dsa_code,
+)
 from network.prompt_engine import PromptEngine
 
 
@@ -54,6 +60,10 @@ class TestDsaPrompt(unittest.TestCase):
         self.assertIn("java", p)
         self.assertIn("ONLY a single JSON object", p)
         self.assertIn('"language"', p)
+        self.assertIn('"completion_mode"', p)
+        self.assertIn('"detected_signature"', p)
+        self.assertIn("marker_body", p)
+        self.assertIn("List<Integer>", p)
         self.assertIn('"needs_clarification"', p)
 
 
@@ -96,6 +106,73 @@ class TestQueryDsa(unittest.TestCase):
         with patch("network.api_client.time.sleep"):
             self.assertIsNone(client.query_dsa([_img("red")]))
         self.assertTrue(client._last_error)
+
+    def test_dsa_candidates_upgrades_lite_model_automatically(self):
+        cfg = Config()
+        cfg.ACTIVE_PROVIDER = "gemini"
+        cfg.ACTIVE_MODEL = "gemini-2.5-flash-lite"
+        cfg.DSA_PROVIDER = ""
+        cfg.DSA_MODEL = ""
+        cfg.FALLBACK_ENABLED = True
+        cfg.FALLBACK_PROVIDER = "gemini"
+        cfg.FALLBACK_MODEL = "gemini-3.5-flash"
+        client = ApiClient(cfg)
+        self.assertEqual(
+            client._dsa_candidates(),
+            [
+                ("gemini", "gemini-2.5-pro"),
+                ("gemini", "gemini-2.5-flash"),
+                ("gemini", "gemini-2.5-flash-lite"),
+                ("gemini", "gemini-3.5-flash"),
+            ],
+        )
+
+    def test_sanitize_and_structural_repair_flow(self):
+        self.assertEqual(sanitize_dsa_code("```cpp\nint x = 1;\n```"), "int x = 1;")
+        self.assertIsNotNone(find_dsa_code_issue("int solve() {", "function_only", "cpp"))
+        self.assertIsNotNone(find_dsa_code_issue("int main() { return 0; }", "marker_body", "cpp"))
+        self.assertIsNone(find_dsa_code_issue("return n * 2;", "marker_body", "cpp"))
+
+        bad_reply = json.dumps({
+            "language": "python",
+            "completion_mode": "function_only",
+            "detected_signature": "def solve(nums: List[int]) -> int:",
+            "code": "def solve(nums):\n    if True:\n",  # SyntaxError -> triggers repair
+            "needs_clarification": False,
+            "missing_information": None,
+        })
+        fixed_reply = json.dumps({
+            "language": "python",
+            "completion_mode": "function_only",
+            "detected_signature": "def solve(nums: List[int]) -> int:",
+            "code": "def solve(nums: List[int]) -> int:\n    return sum(nums)",
+            "needs_clarification": False,
+            "missing_information": None,
+        })
+        client, provider = _client(bad_reply)
+        provider.analyze_images.side_effect = [bad_reply, fixed_reply]
+        ans = client.query_dsa([_img("red")])
+        self.assertEqual(provider.analyze_images.call_count, 2)
+        self.assertEqual(ans.completion_mode, "function_only")
+        self.assertIn("return sum(nums)", ans.code)
+
+    def test_gemini_provider_skips_thought_parts(self):
+        prov = GeminiVisionProvider()
+        fake_resp = MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.json.return_value = {
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        {"text": "internal thought...", "thought": True},
+                        {"text": '{"language":"python","code":"print(42)"}'},
+                    ]
+                }
+            }]
+        }
+        with patch("network.api_client.requests.post", return_value=fake_resp):
+            out = prov.analyze_images([_img("red")], "key", "gemini-2.5-pro", 30, prompt="ONLY raw JSON")
+        self.assertEqual(out, '{"language":"python","code":"print(42)"}')
 
 
 class TestDetectorModifier(unittest.TestCase):

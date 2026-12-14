@@ -26,6 +26,7 @@ from engine.perceptual_cache import get_perceptual_cache
 from engine.visual_feature_extractor import VisualFeatureExtractor
 from engine.math_engine import SymPyMathEngine
 from network.prompt_engine import PromptEngine
+from utils.log import scrub_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +37,106 @@ logger = logging.getLogger(__name__)
 #   mid-object (a truncated reply fails JSON parsing and wastes the call).
 GEN_TEMPERATURE = 0.0
 GEN_MAX_TOKENS = 1536
-# DSA solutions are full programs; allow far more output than an MCQ answer.
-GEN_MAX_TOKENS_DSA = 4096
+# DSA solutions (plus Gemini 2.5 thinking tokens) need generous output headroom.
+GEN_MAX_TOKENS_DSA = 8192
+
+_FENCE_RE = re.compile(r"^```[\w+-]*\r?\n|\r?\n?```\s*$")
+_MAIN_HARNESS_RE = re.compile(
+    r"(?:^\s*(?:public\s+static\s+void\s+main\s*\(|(?:int|void)\s+main\s*\(|if\s+__name__\s*==\s*['\"]__main__['\"]\s*:))",
+    re.MULTILINE,
+)
+
+
+def sanitize_dsa_code(code: str) -> str:
+    """Strips stray markdown fences and fixes double-escaped newlines if needed."""
+    if not code:
+        return ""
+    cleaned = _FENCE_RE.sub("", code.strip()).strip()
+    if "\n" not in cleaned and "\\n" in cleaned:
+        cleaned = cleaned.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
+    return cleaned
+
+
+def _balanced_brackets(code: str) -> Optional[str]:
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    closing = {")": "(", "]": "[", "}": "{"}
+    stack = []
+    i, n = 0, len(code)
+    in_str = None
+    in_line_comment = False
+    in_block_comment = False
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == "#":
+            in_line_comment = True
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            in_str = ch
+            i += 1
+            continue
+        if ch in pairs:
+            stack.append(ch)
+        elif ch in closing:
+            if not stack or stack[-1] != closing[ch]:
+                return f"Unmatched closing '{ch}'"
+            stack.pop()
+        i += 1
+    if stack:
+        return f"Unclosed '{stack[-1]}'"
+    return None
+
+
+def find_dsa_code_issue(code: str, completion_mode: str, language: str) -> Optional[str]:
+    """Lightweight structural check to catch truncated output, syntax errors, or leaked main()."""
+    if not code or not code.strip():
+        return "Empty code"
+    mode = (completion_mode or "").strip().lower()
+    lang = (language or "").strip().lower()
+
+    if mode in ("marker_body", "function_only") and _MAIN_HARNESS_RE.search(code):
+        return f"Unexpected main() driver inside '{mode}' output; return ONLY the required function or marker body."
+
+    if mode in ("function_only", "class_solution", "full_program"):
+        if lang in ("python", "py", "python3"):
+            try:
+                compile(code, "<dsa>", "exec")
+            except SyntaxError as e:
+                return f"Python SyntaxError at line {e.lineno}: {e.msg}"
+        else:
+            bal = _balanced_brackets(code)
+            if bal:
+                return f"Unbalanced syntax ({bal}) — code may be truncated."
+    return None
 
 
 def image_to_base64(image: Image.Image, format: str = "PNG") -> str:
@@ -148,28 +247,40 @@ class GeminiVisionProvider(VisionProvider):
             parts = [{"text": active_prompt}]
             for img in images:
                 parts.append({"inlineData": {"mimeType": "image/png", "data": image_to_base64(img)}})
+            gen_cfg: Dict[str, Any] = {
+                "maxOutputTokens": max_tokens,
+                "temperature": GEN_TEMPERATURE,
+            }
+            if "ONLY raw JSON" in active_prompt or "ONLY a single JSON object" in active_prompt:
+                gen_cfg["responseMimeType"] = "application/json"
             payload = {
                 "contents": [{"parts": parts}],
-                "generationConfig": {
-                    "maxOutputTokens": max_tokens,
-                    "temperature": GEN_TEMPERATURE
-                }
+                "generationConfig": gen_cfg,
             }
-            headers = {"Content-Type": "application/json"}
-            params = {"key": api_key}
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            }
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            response = requests.post(url, json=payload, headers=headers, params=params, timeout=timeout)
+            response = requests.post(url, json=payload, headers=headers, timeout=timeout)
             if response.status_code == 200:
                 data = response.json()
                 if "candidates" in data and data["candidates"]:
                     content = data["candidates"][0].get("content", {})
-                    if "parts" in content and content["parts"]:
-                        reply = content["parts"][0].get("text", "").strip()
-                        if reply:
-                            return reply
-            logger.error(f"Gemini API returned status {response.status_code}: {response.text}")
+                    raw_parts = content.get("parts") or []
+                    text_parts = [
+                        p.get("text", "")
+                        for p in raw_parts
+                        if isinstance(p, dict) and p.get("text") and not p.get("thought")
+                    ]
+                    if not text_parts:
+                        text_parts = [p.get("text", "") for p in raw_parts if isinstance(p, dict) and p.get("text")]
+                    reply = "\n".join(text_parts).strip()
+                    if reply:
+                        return reply
+            logger.error(f"Gemini API returned status {response.status_code}: {scrub_secrets(response.text)}")
         except Exception as e:
-            logger.error(f"Gemini Vision call failed: {e}")
+            logger.error(f"Gemini Vision call failed: {scrub_secrets(str(e))}")
         return None
 
 
@@ -185,7 +296,7 @@ class OpenAiVisionProvider(VisionProvider):
             for img in images:
                 content.append({
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{image_to_base64(img)}"}
+                    "image_url": {"url": f"data:image/png;base64,{image_to_base64(img)}", "detail": "high"}
                 })
             payload = {
                 "model": model,
@@ -223,7 +334,7 @@ class OpenRouterVisionProvider(VisionProvider):
             for img in images:
                 content.append({
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{image_to_base64(img)}"}
+                    "image_url": {"url": f"data:image/png;base64,{image_to_base64(img)}", "detail": "high"}
                 })
             payload = {
                 "model": model,
@@ -522,72 +633,113 @@ class ApiClient:
         cache.store(image, strict_text, validated_ans.__dict__)
         return strict_text, multi_res
 
+    def _dsa_candidates(self) -> List[Tuple[str, str]]:
+        """Ordered (provider, model) list for DSA coding, upgrading lite models automatically."""
+        dsa_prov = (getattr(self.config, "DSA_PROVIDER", "") or self.config.ACTIVE_PROVIDER).lower()
+        dsa_model = (getattr(self.config, "DSA_MODEL", "") or self.config.ACTIVE_MODEL).strip()
+        candidates: List[Tuple[str, str]] = []
+
+        if not getattr(self.config, "DSA_MODEL", "") and dsa_prov == "gemini" and "lite" in dsa_model.lower():
+            candidates.append(("gemini", "gemini-2.5-pro"))
+            candidates.append(("gemini", "gemini-2.5-flash"))
+
+        candidates.append((dsa_prov, dsa_model))
+
+        if self.config.FALLBACK_ENABLED:
+            candidates.append((self.config.FALLBACK_PROVIDER.lower(), self.config.FALLBACK_MODEL))
+
+        seen = set()
+        ordered: List[Tuple[str, str]] = []
+        for item in candidates:
+            if item[0] and item[1] and item not in seen:
+                seen.add(item)
+                ordered.append(item)
+        return ordered
+
+    def _parse_dsa_reply(self, raw_reply: str) -> CodeAnswer:
+        parsed = parse_structured_json(raw_reply)
+        if isinstance(parsed, dict) and "code" in parsed:
+            return CodeAnswer(
+                language=str(parsed.get("language") or self.config.DEFAULT_DSA_LANGUAGE),
+                code=sanitize_dsa_code(str(parsed.get("code") or "")),
+                completion_mode=str(parsed.get("completion_mode") or ""),
+                detected_signature=str(parsed.get("detected_signature") or ""),
+                needs_clarification=bool(parsed.get("needs_clarification", False)),
+                missing_information=parsed.get("missing_information"),
+            )
+        logger.warning("DSA reply was not JSON — treating whole reply as code.")
+        return CodeAnswer(
+            language=self.config.DEFAULT_DSA_LANGUAGE,
+            code=sanitize_dsa_code(raw_reply),
+        )
+
     def query_dsa(self, images: List[Image.Image]) -> Optional[CodeAnswer]:
         """Solves a DSA problem spanning one or more screenshots; None on total failure."""
         if not images:
             self._last_error = "No images"
             return None
-        prompt = PromptEngine.get_dsa_prompt(len(images), self.config.DEFAULT_DSA_LANGUAGE)
+        enhanced_images = [ScreenshotProcessor.enhance_for_code(img) for img in images]
+        prompt = PromptEngine.get_dsa_prompt(len(enhanced_images), self.config.DEFAULT_DSA_LANGUAGE)
+        timeout = max(int(getattr(self.config, "DSA_TIMEOUT", 60) or 60), int(self.config.API_TIMEOUT))
         errors = []
         raw_reply = None
+        winning_provider = None
+        winning_key = ""
+        winning_model = ""
 
-        provider_name = self.config.ACTIVE_PROVIDER.lower()
-        model = self.config.ACTIVE_MODEL
-        api_key = self.config.get_api_key(provider_name)
-        if not api_key:
-            errors.append(f"No {provider_name} key")
-        else:
-            provider = self.providers.get(provider_name)
-            if provider:
-                logger.info(f"DSA query: provider '{provider_name}' model '{model}' ({len(images)} images)")
-                max_attempts = 3
-                for attempt in range(max_attempts):
-                    raw_reply = provider.analyze_images(
-                        images, api_key, model, self.config.API_TIMEOUT,
-                        prompt=prompt, max_tokens=GEN_MAX_TOKENS_DSA
-                    )
-                    if raw_reply:
-                        break
-                    if attempt < max_attempts - 1:
-                        time.sleep(0.5 * (2 ** attempt))
-                if not raw_reply:
-                    detail = getattr(provider, "_last_error", "")
-                    errors.append(detail if detail else f"{provider_name}/{model} failed")
-
-        if not raw_reply and self.config.FALLBACK_ENABLED:
-            fb_name = self.config.FALLBACK_PROVIDER.lower()
-            fb_model = self.config.FALLBACK_MODEL
-            fb_key = self.config.get_api_key(fb_name)
-            if not fb_key:
-                errors.append(f"No {fb_name} fallback key")
-            else:
-                fb_provider = self.providers.get(fb_name)
-                if fb_provider:
-                    logger.warning(f"DSA fallback provider: '{fb_name}' model '{fb_model}'")
-                    raw_reply = fb_provider.analyze_images(
-                        images, fb_key, fb_model, self.config.API_TIMEOUT,
-                        prompt=prompt, max_tokens=GEN_MAX_TOKENS_DSA
-                    )
-                    if not raw_reply:
-                        detail = getattr(fb_provider, "_last_error", "")
-                        errors.append(detail if detail else f"{fb_name}/{fb_model} failed")
+        for idx, (prov_name, model) in enumerate(self._dsa_candidates()):
+            api_key = self.config.get_api_key(prov_name)
+            if not api_key:
+                errors.append(f"No {prov_name} key")
+                continue
+            provider = self.providers.get(prov_name)
+            if not provider:
+                continue
+            logger.info(f"DSA query: provider '{prov_name}' model '{model}' ({len(enhanced_images)} images)")
+            max_attempts = 3 if idx == 0 else 1
+            for attempt in range(max_attempts):
+                raw_reply = provider.analyze_images(
+                    enhanced_images, api_key, model, timeout,
+                    prompt=prompt, max_tokens=GEN_MAX_TOKENS_DSA
+                )
+                if raw_reply:
+                    winning_provider, winning_key, winning_model = provider, api_key, model
+                    break
+                if attempt < max_attempts - 1:
+                    time.sleep(0.5 * (2 ** attempt))
+            if raw_reply:
+                break
+            detail = getattr(provider, "_last_error", "")
+            errors.append(detail if detail else f"{prov_name}/{model} failed")
 
         if not raw_reply:
             self._last_error = " | ".join(errors)
             logger.error(f"DSA: all providers failed: {self._last_error}")
             return None
 
-        parsed = parse_structured_json(raw_reply)
-        if isinstance(parsed, dict) and "code" in parsed:
-            return CodeAnswer(
-                language=str(parsed.get("language") or self.config.DEFAULT_DSA_LANGUAGE),
-                code=str(parsed.get("code") or ""),
-                needs_clarification=bool(parsed.get("needs_clarification", False)),
-                missing_information=parsed.get("missing_information"),
-            )
-        logger.warning("DSA reply was not JSON — treating whole reply as code.")
-        code = re.sub(r"^```[\w+-]*\n|\n?```\s*$", "", raw_reply.strip())
-        return CodeAnswer(language=self.config.DEFAULT_DSA_LANGUAGE, code=code)
+        ans = self._parse_dsa_reply(raw_reply)
+        if not ans.needs_clarification and ans.code.strip() and winning_provider is not None:
+            issue = find_dsa_code_issue(ans.code, ans.completion_mode, ans.language)
+            if issue:
+                logger.warning(f"DSA structural check triggered repair ({issue})")
+                repair_prompt = PromptEngine.get_dsa_repair_prompt(
+                    len(enhanced_images),
+                    ans.language or self.config.DEFAULT_DSA_LANGUAGE,
+                    issue,
+                    completion_mode=ans.completion_mode,
+                    detected_signature=ans.detected_signature,
+                )
+                repaired_raw = winning_provider.analyze_images(
+                    enhanced_images, winning_key, winning_model, timeout,
+                    prompt=repair_prompt, max_tokens=GEN_MAX_TOKENS_DSA,
+                )
+                if repaired_raw:
+                    repaired = self._parse_dsa_reply(repaired_raw)
+                    if repaired.code.strip() and not find_dsa_code_issue(
+                        repaired.code, repaired.completion_mode or ans.completion_mode, repaired.language or ans.language
+                    ):
+                        return repaired
+        return ans
 
     def _dict_to_structured_answer(self, d: Dict[str, Any]) -> StructuredAnswer:
         """Reconstructs StructuredAnswer from dictionary cleanly."""

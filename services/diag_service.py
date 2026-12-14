@@ -7,15 +7,10 @@ from pathlib import Path
 from datetime import datetime
 from dataclasses import dataclass, field
 from config import config
-from utils.log import log_exception
+from utils.log import log_exception, scrub_secrets
 
 def scrub_sensitive_info(text: str) -> str:
-    if not text:
-        return text
-    for provider, key in config.API_KEYS.items():
-        if key and key != "local":
-            text = text.replace(key, f"[REDACTED_{provider.upper()}_KEY]")
-    return text
+    return scrub_secrets(text)
 
 logger = logging.getLogger("DiagnosticsService")
 

@@ -13,7 +13,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['scipy', 'pandas', 'matplotlib', 'IPython', 'pytest', 'setuptools'],
+    excludes=['scipy', 'pandas', 'matplotlib', 'IPython', 'pytest', 'setuptools', 'py', 'pygments', 'gmpy2', 'lxml'],
     noarchive=False,
     optimize=0,
 )

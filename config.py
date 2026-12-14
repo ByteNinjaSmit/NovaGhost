@@ -1,13 +1,16 @@
 import os
 import json
 import logging
+import threading
 from pathlib import Path
 from dotenv import load_dotenv
 from dataclasses import dataclass, field
+from helpers.crypto import is_protected_secret, protect_secret, unprotect_secret
 
 load_dotenv()
 
 logger = logging.getLogger("Config")
+_CONFIG_LOCK = threading.Lock()
 
 @dataclass
 class Config:
@@ -39,7 +42,12 @@ class Config:
     
     # DSA practice mode
     DEFAULT_DSA_LANGUAGE: str = "python"
+    DSA_PROVIDER: str = ""
+    DSA_MODEL: str = ""
+    DSA_TIMEOUT: int = 60
     MODEL_RING: list = field(default_factory=lambda: [
+        {"provider": "gemini", "model": "gemini-2.5-pro"},
+        {"provider": "gemini", "model": "gemini-2.5-flash"},
         {"provider": "gemini", "model": "gemini-2.5-flash-lite"},
         {"provider": "gemini", "model": "gemini-3.5-flash"},
     ])
@@ -47,7 +55,13 @@ class Config:
     CODE_CLEAR_SHORTCUT: str = "Ctrl+Shift+X"
     CODE_COPY_SHORTCUT: str = "Ctrl+Shift+C"
     CODE_CLICK_THROUGH_SHORTCUT: str = ""
-    CODE_CLICK_THROUGH: bool = True
+    CODE_CLICK_THROUGH: bool = False
+    CODE_OVERLAY_OPACITY: float = 0.50
+    CODE_OPACITY_UP_SHORTCUT: str = "Ctrl+Shift+Up"
+    CODE_OPACITY_DOWN_SHORTCUT: str = "Ctrl+Shift+Down"
+    CODE_SCROLL_UP_SHORTCUT: str = "Ctrl+Shift+Page_Up"
+    CODE_SCROLL_DOWN_SHORTCUT: str = "Ctrl+Shift+Page_Down"
+    STEALTH_TOAST_ENABLED: bool = True
     DSA_ADD_SHORTCUT: str = "Ctrl+Shift+S"
     DSA_SOLVE_SHORTCUT: str = "Ctrl+Shift+D"
     MODEL_CYCLE_SHORTCUT: str = ""
@@ -110,12 +124,21 @@ class Config:
                 "FALLBACK_MODEL",
                 "OLLAMA_BASE_URL",
                 "DEFAULT_DSA_LANGUAGE",
+                "DSA_PROVIDER",
+                "DSA_MODEL",
+                "DSA_TIMEOUT",
                 "MODEL_RING",
                 "CODE_HIDE_SHORTCUT",
                 "CODE_CLEAR_SHORTCUT",
                 "CODE_COPY_SHORTCUT",
                 "CODE_CLICK_THROUGH_SHORTCUT",
                 "CODE_CLICK_THROUGH",
+                "CODE_OVERLAY_OPACITY",
+                "CODE_OPACITY_UP_SHORTCUT",
+                "CODE_OPACITY_DOWN_SHORTCUT",
+                "CODE_SCROLL_UP_SHORTCUT",
+                "CODE_SCROLL_DOWN_SHORTCUT",
+                "STEALTH_TOAST_ENABLED",
                 "DSA_ADD_SHORTCUT",
                 "DSA_SOLVE_SHORTCUT",
                 "MODEL_CYCLE_SHORTCUT",
@@ -127,49 +150,77 @@ class Config:
             for field_name in allowed_fields:
                 if field_name in saved_data and hasattr(self, field_name):
                     setattr(self, field_name, saved_data[field_name])
-            # Ensure ollama key always present after load
+            # Decrypt DPAPI-protected keys into memory; auto-migrate legacy plaintext on disk
+            needs_key_migration = False
             if isinstance(self.API_KEYS, dict):
-                self.API_KEYS.setdefault("ollama", "local")
+                decrypted = {}
+                for k, v in self.API_KEYS.items():
+                    if k != "ollama" and isinstance(v, str) and v:
+                        if not is_protected_secret(v):
+                            needs_key_migration = True
+                        decrypted[k] = unprotect_secret(v)
+                    else:
+                        decrypted[k] = v
+                decrypted.setdefault("ollama", "local")
+                self.API_KEYS = decrypted
             logger.info("Configuration preferences loaded from settings.json.")
+            if needs_key_migration:
+                self.save_to_disk()
         except Exception as e:
             logger.error(f"Failed to load settings.json: {e}")
 
     def save_to_disk(self):
         try:
-            self.LOG_DIR.mkdir(parents=True, exist_ok=True)
-            serializable = {
-                "TRIPLE_TAP_WINDOW": self.TRIPLE_TAP_WINDOW,
-                "CROP_BOX": self.CROP_BOX,
-                "RESPONSE_DURATION": self.RESPONSE_DURATION,
-                "RESPONSE_FONT_SIZE": self.RESPONSE_FONT_SIZE,
-                "MAX_RESPONSE_LENGTH": self.MAX_RESPONSE_LENGTH,
-                "DEBUG_MODE": self.DEBUG_MODE,
-                "GLOBAL_SHORTCUT": self.GLOBAL_SHORTCUT,
-                "ACTIVE_PROVIDER": self.ACTIVE_PROVIDER,
-                "ACTIVE_MODEL": self.ACTIVE_MODEL,
-                "API_KEYS": self.API_KEYS,
-                "FALLBACK_ENABLED": self.FALLBACK_ENABLED,
-                "FALLBACK_PROVIDER": self.FALLBACK_PROVIDER,
-                "FALLBACK_MODEL": self.FALLBACK_MODEL,
-                "OLLAMA_BASE_URL": self.OLLAMA_BASE_URL,
-                "DEFAULT_DSA_LANGUAGE": self.DEFAULT_DSA_LANGUAGE,
-                "MODEL_RING": self.MODEL_RING,
-                "CODE_HIDE_SHORTCUT": self.CODE_HIDE_SHORTCUT,
-                "CODE_CLEAR_SHORTCUT": self.CODE_CLEAR_SHORTCUT,
-                "CODE_COPY_SHORTCUT": self.CODE_COPY_SHORTCUT,
-                "CODE_CLICK_THROUGH_SHORTCUT": self.CODE_CLICK_THROUGH_SHORTCUT,
-                "CODE_CLICK_THROUGH": self.CODE_CLICK_THROUGH,
-                "DSA_ADD_SHORTCUT": self.DSA_ADD_SHORTCUT,
-                "DSA_SOLVE_SHORTCUT": self.DSA_SOLVE_SHORTCUT,
-                "MODEL_CYCLE_SHORTCUT": self.MODEL_CYCLE_SHORTCUT,
-                "SUPPRESS_MODIFIER_CLICKS": self.SUPPRESS_MODIFIER_CLICKS,
-                "XBUTTON1_ACTION": self.XBUTTON1_ACTION,
-                "XBUTTON2_ACTION": self.XBUTTON2_ACTION,
-                "LOCK_DASHBOARD_WHEN_ACTIVE": self.LOCK_DASHBOARD_WHEN_ACTIVE,
-            }
-            with open(self.SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump(serializable, f, indent=4)
-            logger.info("Configuration saved to settings.json.")
+            with _CONFIG_LOCK:
+                self.LOG_DIR.mkdir(parents=True, exist_ok=True)
+                protected_keys = {
+                    k: (protect_secret(v) if k != "ollama" and isinstance(v, str) else v)
+                    for k, v in (self.API_KEYS or {}).items()
+                }
+                serializable = {
+                    "TRIPLE_TAP_WINDOW": self.TRIPLE_TAP_WINDOW,
+                    "CROP_BOX": self.CROP_BOX,
+                    "RESPONSE_DURATION": self.RESPONSE_DURATION,
+                    "RESPONSE_FONT_SIZE": self.RESPONSE_FONT_SIZE,
+                    "MAX_RESPONSE_LENGTH": self.MAX_RESPONSE_LENGTH,
+                    "DEBUG_MODE": self.DEBUG_MODE,
+                    "GLOBAL_SHORTCUT": self.GLOBAL_SHORTCUT,
+                    "ACTIVE_PROVIDER": self.ACTIVE_PROVIDER,
+                    "ACTIVE_MODEL": self.ACTIVE_MODEL,
+                    "API_KEYS": protected_keys,
+                    "FALLBACK_ENABLED": self.FALLBACK_ENABLED,
+                    "FALLBACK_PROVIDER": self.FALLBACK_PROVIDER,
+                    "FALLBACK_MODEL": self.FALLBACK_MODEL,
+                    "OLLAMA_BASE_URL": self.OLLAMA_BASE_URL,
+                    "DEFAULT_DSA_LANGUAGE": self.DEFAULT_DSA_LANGUAGE,
+                    "DSA_PROVIDER": self.DSA_PROVIDER,
+                    "DSA_MODEL": self.DSA_MODEL,
+                    "DSA_TIMEOUT": self.DSA_TIMEOUT,
+                    "MODEL_RING": self.MODEL_RING,
+                    "CODE_HIDE_SHORTCUT": self.CODE_HIDE_SHORTCUT,
+                    "CODE_CLEAR_SHORTCUT": self.CODE_CLEAR_SHORTCUT,
+                    "CODE_COPY_SHORTCUT": self.CODE_COPY_SHORTCUT,
+                    "CODE_CLICK_THROUGH_SHORTCUT": self.CODE_CLICK_THROUGH_SHORTCUT,
+                    "CODE_CLICK_THROUGH": self.CODE_CLICK_THROUGH,
+                    "CODE_OVERLAY_OPACITY": self.CODE_OVERLAY_OPACITY,
+                    "CODE_OPACITY_UP_SHORTCUT": self.CODE_OPACITY_UP_SHORTCUT,
+                    "CODE_OPACITY_DOWN_SHORTCUT": self.CODE_OPACITY_DOWN_SHORTCUT,
+                    "CODE_SCROLL_UP_SHORTCUT": self.CODE_SCROLL_UP_SHORTCUT,
+                    "CODE_SCROLL_DOWN_SHORTCUT": self.CODE_SCROLL_DOWN_SHORTCUT,
+                    "STEALTH_TOAST_ENABLED": self.STEALTH_TOAST_ENABLED,
+                    "DSA_ADD_SHORTCUT": self.DSA_ADD_SHORTCUT,
+                    "DSA_SOLVE_SHORTCUT": self.DSA_SOLVE_SHORTCUT,
+                    "MODEL_CYCLE_SHORTCUT": self.MODEL_CYCLE_SHORTCUT,
+                    "SUPPRESS_MODIFIER_CLICKS": self.SUPPRESS_MODIFIER_CLICKS,
+                    "XBUTTON1_ACTION": self.XBUTTON1_ACTION,
+                    "XBUTTON2_ACTION": self.XBUTTON2_ACTION,
+                    "LOCK_DASHBOARD_WHEN_ACTIVE": self.LOCK_DASHBOARD_WHEN_ACTIVE,
+                }
+                tmp_path = self.SETTINGS_FILE.with_suffix(".json.tmp")
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(serializable, f, indent=4)
+                os.replace(tmp_path, self.SETTINGS_FILE)
+                logger.info("Configuration saved to settings.json.")
         except Exception as e:
             logger.error(f"Failed to save settings.json: {e}")
 

@@ -60,21 +60,65 @@ MASTER_UNIVERSAL_PROMPT = (
 
 
 DSA_CODE_PROMPT = (
-    "You are an expert competitive programmer. The {n} image(s) provided are parts of ONE "
-    "coding problem, ordered top-to-bottom; concatenate them into a single problem statement.\n\n"
-    "LANGUAGE: Infer the required programming language from an explicit statement, the visible "
-    "starter-code signature, or a platform hint. If it is ambiguous, use {lang}.\n\n"
-    "SOLUTION: Write a complete, correct, runnable solution that matches any required function/class "
-    "signature exactly, handles edge cases, and meets the stated constraints with an efficient algorithm.\n\n"
+    "You are a Grandmaster competitive programmer & senior algorithm engineer.\n"
+    "The {n} image(s) provided are sequential screenshots of ONE coding problem (ordered top-to-bottom).\n"
+    "Read EVERY detail across ALL images: problem statement, input/output format, constraints, sample cases, "
+    "AND the entire code editor pane (language selector, imports, class/function stubs, parameter types, "
+    "return types, and any placeholder comments).\n\n"
+    "1. LANGUAGE DETECTION:\n"
+    "Infer the exact language from the editor selector, visible syntax/headers, starter stub, or platform hint. "
+    "If ambiguous, use {lang}.\n\n"
+    "2. INTELLIGENT COMPLETION MODE (CRITICAL — auto-detect what belongs in the editor):\n"
+    "Inspect the code editor pane carefully and pick the exact `completion_mode`:\n"
+    "- \"marker_body\": The editor already contains a wrapper/function AND a marker such as "
+    "`// write code from here`, `// write your solution`, `# Write your code here`, `/* Enter your code here */`, "
+    "`TODO`, OR a partially written function (half-stub) where only the remaining body/lines are missing. "
+    "Return ONLY the missing lines/remaining half that go at the marker — keep exact indentation and use the "
+    "already-declared parameter names. Do NOT repeat the already-written header, driver, or wrapper.\n"
+    "- \"function_only\": The editor has an empty/stubbed function (e.g. `solve(...)`, `Complete the function below`) "
+    "with locked driver/main code outside it. Return ONLY that complete function (plus tiny helper functions only "
+    "if valid in the same scope). Do NOT add `main()` or duplicate imports already shown.\n"
+    "- \"class_solution\": LeetCode/CodeSignal-style `class Solution` stub. Return ONLY `class Solution` "
+    "(with all required methods), NO `main()`.\n"
+    "- \"full_program\": Blank editor or full stdin/stdout competitive-programming problem. Return a complete, "
+    "runnable program reading stdin and printing stdout in the exact required format (use fast I/O).\n\n"
+    "3. EXACT SIGNATURE & TYPE LOCK (ZERO TYPE DRIFT):\n"
+    "- Preserve EVERY visible type, generic, container, modifier, and parameter verbatim.\n"
+    "- If the stub uses `List<Integer>`, `List<List<Integer>>`, `vector<int>&`, `vector<long long>`, `List[int]`, "
+    "or `long`, you MUST use that EXACT type — NEVER convert `List`/`vector` to `int[]` or `int*`, and NEVER "
+    "change parameter count, order, names, `static`, `const`, or return type.\n\n"
+    "4. ALL TEST CASES & ZERO EXCEPTIONS:\n"
+    "- Match time & space complexity to the largest constraint (e.g. N <= 10^5 requires O(N) or O(N log N), never O(N^2)).\n"
+    "- Guard all edge cases: empty input / n == 0, n == 1, negative numbers, zeros, duplicates, disconnected/cyclic "
+    "graphs, 0-based vs 1-based indexing, null/empty checks, integer overflow (use `long` / `long long` / Python int), "
+    "modulo arithmetic (`((x % MOD) + MOD) % MOD`), and avoid stack overflow (`sys.setrecursionlimit(300000)` or "
+    "iterative BFS/DFS/DP for deep trees/graphs).\n"
+    "- Mentally trace your solution against EVERY visible sample test case and boundary cases before outputting.\n\n"
     "OUTPUT: Output ONLY a single JSON object in exactly this shape:\n"
     "{{\n"
     '  "language": "<lang>",\n'
-    '  "code": "<complete runnable solution matching any required signature>",\n'
+    '  "completion_mode": "marker_body" | "function_only" | "class_solution" | "full_program",\n'
+    '  "detected_signature": "<exact starter signature or marker found in screenshot, or full_program>",\n'
+    '  "code": "<exact clean code only — no markdown fences, no prose, no explanations>",\n'
     '  "needs_clarification": false,\n'
     '  "missing_information": null\n'
     "}}\n\n"
-    "No markdown fences, no prose, no comments outside the code. If the problem is unreadable, set "
-    'needs_clarification to true, put the reason in missing_information, and leave code empty.'
+    "Output ONLY raw JSON (starting with '{{' and ending with '}}'). No markdown fences, no prose. "
+    "If the problem is unreadable, set needs_clarification to true, put the reason in missing_information, and leave code empty."
+)
+
+DSA_REPAIR_PROMPT = (
+    "Your previous DSA JSON solution had an issue: {issue}\n"
+    "Re-inspect the {n} problem screenshot(s) carefully and return a fixed, valid JSON object with the exact schema:\n"
+    "{{\n"
+    '  "language": "{lang}",\n'
+    '  "completion_mode": "{mode}",\n'
+    '  "detected_signature": "{sig}",\n'
+    '  "code": "<fixed clean code matching the exact starter types/signature, balanced syntax, no fences>",\n'
+    '  "needs_clarification": false,\n'
+    '  "missing_information": null\n'
+    "}}\n"
+    "Output ONLY raw JSON, no markdown fences, no prose."
 )
 
 
@@ -94,3 +138,16 @@ class PromptEngine:
     @classmethod
     def get_dsa_prompt(cls, num_images: int, default_language: str) -> str:
         return DSA_CODE_PROMPT.format(n=num_images, lang=default_language)
+
+    @classmethod
+    def get_dsa_repair_prompt(
+        cls, num_images: int, default_language: str, issue: str,
+        completion_mode: str = "full_program", detected_signature: str = "",
+    ) -> str:
+        return DSA_REPAIR_PROMPT.format(
+            n=num_images,
+            lang=default_language,
+            issue=issue,
+            mode=completion_mode or "full_program",
+            sig=detected_signature or "starter stub",
+        )

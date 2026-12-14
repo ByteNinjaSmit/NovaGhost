@@ -57,12 +57,16 @@ class CodeOverlayWindow:
         self._code = ""
         self._language = ""
         self._drag = (0, 0)
-        self._click_through = bool(getattr(config, "CODE_CLICK_THROUGH", True))
+        self._resize_origin = (0, 0, 0, 0)
+        self._click_through = bool(getattr(config, "CODE_CLICK_THROUGH", False))
         self._visible = False
         self._mapped = False
         self._wheel_listener = None
         self._fg_tick_id = None
         self._scroll_queue = deque()
+
+    def scroll_lines(self, lines: int) -> None:
+        self._run(self._window.scroll_lines, lines)
 
     def prewarm(self) -> None:
         """Creates and maps the overlay once at alpha=0 so later show/hide never calls ShowWindow."""
@@ -79,12 +83,21 @@ class CodeOverlayWindow:
             self._mapped = True
 
     def _alpha_byte(self) -> int:
-        opacity = getattr(self.config, "RESPONSE_OPACITY", 0.92)
+        opacity = getattr(self.config, "CODE_OVERLAY_OPACITY", 0.50)
         try:
             val = int(round(float(opacity) * 255))
-            return max(60, min(255, val))
+            return max(40, min(255, val))
         except Exception:
-            return DEFAULT_OVERLAY_ALPHA
+            return 128
+
+    def _default_geometry(self) -> str:
+        sw = max(1024, self.root.winfo_screenwidth())
+        sh = max(720, self.root.winfo_screenheight())
+        x = int(getattr(self.config, "INJECT_X", 80))
+        y = int(getattr(self.config, "INJECT_Y", 80))
+        w = max(720, sw // 2)
+        h = max(480, min(int(sh * 0.75), sh - y - 40))
+        return f"{w}x{h}+{x}+{y}"
 
     def has_content(self) -> bool:
         return bool(self._code)
@@ -96,16 +109,16 @@ class CodeOverlayWindow:
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.config(bg=BG_DARK)
-        self.root.geometry(f"720x480+{self.config.INJECT_X}+{self.config.INJECT_Y}")
+        self.root.geometry(self._default_geometry())
 
-        border = tk.Frame(self.root, bg=ACCENT, padx=1, pady=1)
+        border = tk.Frame(self.root, bg=ACCENT, padx=2, pady=2)
         border.pack(fill="both", expand=True)
         main = tk.Frame(border, bg=BG_DARK, padx=10, pady=8)
         main.pack(fill="both", expand=True)
 
-        header = tk.Frame(main, bg=BG_DARK)
+        header = tk.Frame(main, bg=BG_DARK, cursor="fleur")
         header.pack(fill="x", pady=(0, 6))
-        self._badge = tk.Label(header, text="CODE", font=("Segoe UI", 9, "bold"), fg=SUCCESS, bg=BG_DARK)
+        self._badge = tk.Label(header, text="CODE  ⋮⋮", font=("Segoe UI", 9, "bold"), fg=SUCCESS, bg=BG_DARK, cursor="fleur")
         self._badge.pack(side="left")
 
         btns = tk.Frame(header, bg=BG_DARK)
@@ -128,6 +141,26 @@ class CodeOverlayWindow:
         for w in (header, self._badge):
             w.bind("<ButtonPress-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
+
+        # Bottom resize strip + bottom-right corner grip (packed before body so edges stay visible)
+        footer = tk.Frame(main, bg=BG_DARK, height=14, cursor="sb_v_double_arrow")
+        footer.pack(side="bottom", fill="x", pady=(4, 0))
+        footer.pack_propagate(False)
+        self._grip = tk.Label(
+            footer, text="⌟", font=("Segoe UI", 10, "bold"), fg=ACCENT, bg=BG_DARK,
+            cursor="size_nw_se", takefocus=0,
+        )
+        self._grip.pack(side="right")
+        footer.bind("<ButtonPress-1>", lambda e: self._resize_start(e, axis="y"))
+        footer.bind("<B1-Motion>", lambda e: self._resize_move(e, axis="y"))
+        self._grip.bind("<ButtonPress-1>", lambda e: self._resize_start(e, axis="xy"))
+        self._grip.bind("<B1-Motion>", lambda e: self._resize_move(e, axis="xy"))
+
+        right_edge = tk.Frame(main, bg=BG_DARK, width=5, cursor="sb_h_double_arrow")
+        right_edge.pack(side="right", fill="y")
+        right_edge.pack_propagate(False)
+        right_edge.bind("<ButtonPress-1>", lambda e: self._resize_start(e, axis="x"))
+        right_edge.bind("<B1-Motion>", lambda e: self._resize_move(e, axis="x"))
 
         body = tk.Frame(main, bg=CARD_BG)
         body.pack(fill="both", expand=True)
@@ -234,6 +267,22 @@ class CodeOverlayWindow:
         self.root.geometry(f"+{event.x_root - self._drag[0]}+{event.y_root - self._drag[1]}")
         get_default_guard().restore_if_stolen(self._hwnd)
 
+    def _resize_start(self, event, axis: str = "xy") -> None:
+        get_default_guard().capture_external_foreground()
+        self._resize_origin = (
+            event.x_root,
+            event.y_root,
+            self.root.winfo_width(),
+            self.root.winfo_height(),
+        )
+
+    def _resize_move(self, event, axis: str = "xy") -> None:
+        x0, y0, w0, h0 = self._resize_origin
+        new_w = max(380, w0 + (event.x_root - x0)) if "x" in axis else w0
+        new_h = max(240, h0 + (event.y_root - y0)) if "y" in axis else h0
+        self.root.geometry(f"{new_w}x{new_h}")
+        get_default_guard().restore_if_stolen(self._hwnd)
+
     def copy(self) -> None:
         if not self.has_content():
             return
@@ -293,13 +342,34 @@ class CodeOverlayWindow:
     def toggle_click_through(self) -> None:
         self.set_click_through(not self._click_through)
 
-    def show(self, code: str, language: str) -> None:
+    def adjust_opacity(self, delta: float) -> float:
+        cur = float(getattr(self.config, "CODE_OVERLAY_OPACITY", 0.50))
+        new_op = round(max(0.20, min(1.00, cur + delta)), 2)
+        self.config.CODE_OVERLAY_OPACITY = new_op
+        if IS_WIN32 and self._hwnd and self._visible:
+            set_overlay_visible(
+                self._hwnd,
+                True,
+                alpha=self._alpha_byte(),
+                click_through=self._click_through,
+            )
+            get_default_guard().restore_if_stolen(self._hwnd)
+        elif self.root is not None and not IS_WIN32:
+            try:
+                self.root.attributes("-alpha", new_op)
+            except Exception:
+                pass
+        return new_op
+
+    def show(self, code: str, language: str, badge_hint: str = "") -> None:
         try:
             if self.root is None or not self.root.winfo_exists():
                 self._build()
             self._code = code
             self._language = language
-            self._badge.config(text=(language or "code").upper())
+            lang_lbl = (language or "code").upper()
+            hint_lbl = f" · {badge_hint.upper()}" if badge_hint else ""
+            self._badge.config(text=f"{lang_lbl}{hint_lbl}  ⋮⋮")
             self._text.config(state="normal")
             self._text.delete("1.0", "end")
             self._text.insert("1.0", code)
@@ -332,6 +402,11 @@ class CodeOverlayWindow:
         if IS_WIN32 and self._hwnd:
             return is_window_visible(self._hwnd)
         return self.root.state() != "withdrawn"
+
+    def scroll_lines(self, lines: int) -> None:
+        if self._visible and self.has_content():
+            self._scroll_units(lines, horizontal=False)
+            get_default_guard().restore_if_stolen(self._hwnd)
 
     def clear(self) -> None:
         self._code = ""
@@ -383,8 +458,8 @@ class CodeOverlayController:
         except Exception as e:
             logger.error(f"Code overlay dispatch failed: {e}")
 
-    def show(self, code: str, language: str) -> None:
-        self._run(self._window.show, code, language)
+    def show(self, code: str, language: str, badge_hint: str = "") -> None:
+        self._run(self._window.show, code, language, badge_hint)
 
     def hide(self) -> None:
         self._run(self._window.hide)
@@ -392,22 +467,53 @@ class CodeOverlayController:
     def recall(self) -> None:
         self._run(self._window.recall)
 
+    def scroll_lines(self, lines: int) -> None:
+        if self._visible and self.has_content():
+            self._scroll_units(lines, horizontal=False)
+            get_default_guard().restore_if_stolen(self._hwnd)
+
     def clear(self) -> None:
         self._run(self._window.clear)
 
-    def toggle_hide(self) -> None:
+    def toggle_hide(self, on_done: Optional[Callable[[str], None]] = None) -> None:
         def _toggle():
             if self._window.is_visible():
                 self._window.hide()
-            else:
+                state = "hidden"
+            elif self._window.has_content():
                 self._window.recall()
+                state = "shown"
+            else:
+                state = "empty"
+            if on_done:
+                on_done(state)
         self._run(_toggle)
 
-    def toggle_click_through(self) -> None:
-        self._run(self._window.toggle_click_through)
+    def toggle_click_through(self, on_done: Optional[Callable[[bool], None]] = None) -> None:
+        def _toggle():
+            self._window.toggle_click_through()
+            if on_done:
+                on_done(self._window._click_through)
+        self._run(_toggle)
 
-    def copy(self) -> None:
-        self._run(self._window.copy)
+    def adjust_opacity(self, delta: float, on_done: Optional[Callable[[float], None]] = None) -> None:
+        def _adjust():
+            new_op = self._window.adjust_opacity(delta)
+            if on_done:
+                on_done(new_op)
+        self._run(_adjust)
+
+    def copy(self, on_done: Optional[Callable[[bool], None]] = None) -> None:
+        def _do_copy():
+            ok = self._window.has_content()
+            if ok:
+                self._window.copy()
+            if on_done:
+                on_done(ok)
+        self._run(_do_copy)
+
+    def scroll_lines(self, lines: int) -> None:
+        self._run(self._window.scroll_lines, lines)
 
     def prewarm(self) -> None:
         if self.parent:

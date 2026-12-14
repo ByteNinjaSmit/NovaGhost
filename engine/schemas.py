@@ -270,6 +270,8 @@ class CodeAnswer:
     """A complete code solution for a DSA problem."""
     language: str = ""
     code: str = ""
+    completion_mode: str = ""
+    detected_signature: str = ""
     needs_clarification: bool = False
     missing_information: Optional[str] = None
 

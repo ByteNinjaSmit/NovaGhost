@@ -169,6 +169,10 @@ def _dashboard_hotkey_paused() -> bool:
             config.CODE_HIDE_SHORTCUT,
             config.CODE_CLEAR_SHORTCUT,
             getattr(config, "CODE_CLICK_THROUGH_SHORTCUT", ""),
+            getattr(config, "CODE_OPACITY_UP_SHORTCUT", ""),
+            getattr(config, "CODE_OPACITY_DOWN_SHORTCUT", ""),
+            getattr(config, "CODE_SCROLL_UP_SHORTCUT", ""),
+            getattr(config, "CODE_SCROLL_DOWN_SHORTCUT", ""),
             getattr(config, "DSA_ADD_SHORTCUT", ""),
             getattr(config, "DSA_SOLVE_SHORTCUT", ""),
             getattr(config, "MODEL_CYCLE_SHORTCUT", ""),
@@ -268,6 +272,14 @@ def _start_code_hotkeys():
         bindings[config.CODE_COPY_SHORTCUT] = engine.copy_code_overlay
     if getattr(config, "CODE_CLICK_THROUGH_SHORTCUT", ""):
         bindings[config.CODE_CLICK_THROUGH_SHORTCUT] = engine.toggle_code_click_through
+    if getattr(config, "CODE_OPACITY_UP_SHORTCUT", ""):
+        bindings[config.CODE_OPACITY_UP_SHORTCUT] = engine.increase_code_opacity
+    if getattr(config, "CODE_OPACITY_DOWN_SHORTCUT", ""):
+        bindings[config.CODE_OPACITY_DOWN_SHORTCUT] = engine.decrease_code_opacity
+    if getattr(config, "CODE_SCROLL_UP_SHORTCUT", ""):
+        bindings[config.CODE_SCROLL_UP_SHORTCUT] = engine.scroll_code_up
+    if getattr(config, "CODE_SCROLL_DOWN_SHORTCUT", ""):
+        bindings[config.CODE_SCROLL_DOWN_SHORTCUT] = engine.scroll_code_down
     if getattr(config, "DSA_ADD_SHORTCUT", ""):
         bindings[config.DSA_ADD_SHORTCUT] = engine.add_dsa_shot
     if getattr(config, "DSA_SOLVE_SHORTCUT", ""):

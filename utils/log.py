@@ -1,27 +1,43 @@
 import logging
 import logging.handlers
+import re
 import sys
 import traceback
 from pathlib import Path
 from datetime import datetime
 
+_KEY_PATTERNS = (
+    (re.compile(r"AIza[0-9A-Za-z_-]{20,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"sk-(?:or-v1-|proj-)?[0-9A-Za-z_-]{20,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._-]{16,}"), r"\1[REDACTED_TOKEN]"),
+    (re.compile(r"(?i)([?&]key=)[^&\s\"']+"), r"\1[REDACTED_API_KEY]"),
+    (re.compile(r"(?i)(x-goog-api-key['\":\s=]+)[^\s\"',}]+"), r"\1[REDACTED_API_KEY]"),
+)
+
+
+def scrub_secrets(text: str) -> str:
+    """Redacts configured API keys and common credential patterns from log/crash strings."""
+    if not text:
+        return text
+    try:
+        from config import config
+        for _k in (config.API_KEYS.values() if isinstance(config.API_KEYS, dict) else []):
+            if _k and _k != "local":
+                text = text.replace(_k, "[REDACTED_API_KEY]")
+        for attr in ("USER_API_KEY", "_PRIMARY_API_KEY", "_FALLBACK_API_KEY"):
+            val = getattr(config, attr, None)
+            if val:
+                text = text.replace(val, "[REDACTED_API_KEY]")
+    except Exception:
+        pass
+    for pat, repl in _KEY_PATTERNS:
+        text = pat.sub(repl, text)
+    return text
+
+
 class SensitiveInfoFormatter(logging.Formatter):
     def format(self, record):
-        formatted = super().format(record)
-        try:
-            from config import config
-            for _k in (config.API_KEYS.values() if isinstance(config.API_KEYS, dict) else []):
-                if _k and _k != "local":
-                    formatted = formatted.replace(_k, "[REDACTED_API_KEY]")
-            if getattr(config, "USER_API_KEY", None):
-                formatted = formatted.replace(config.USER_API_KEY, "[REDACTED_API_KEY]")
-            if getattr(config, "_PRIMARY_API_KEY", None):
-                formatted = formatted.replace(config._PRIMARY_API_KEY, "[REDACTED_API_KEY]")
-            if getattr(config, "_FALLBACK_API_KEY", None):
-                formatted = formatted.replace(config._FALLBACK_API_KEY, "[REDACTED_API_KEY]")
-        except Exception:
-            pass
-        return formatted
+        return scrub_secrets(super().format(record))
 
 def setup_logger(log_file: Path, debug_mode: bool = False) -> None:
     try:
@@ -89,11 +105,6 @@ def write_crash_report(
     import os
     try:
         crash_log_file.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            username = os.getlogin()
-        except Exception:
-            import getpass
-            username = getpass.getuser()
         os_info = platform.platform()
         if sys.platform == "win32":
             rel, ver, _, _ = platform.win32_ver()
@@ -112,7 +123,7 @@ def write_crash_report(
 APPLICATION:
   Version:     {version}
   OS:          {os_info}
-  User:        {username}
+  User:        <redacted>
   Architecture:{platform.machine()} ({platform.architecture()[0]})
 
 CRASH LOCATION:
@@ -127,13 +138,11 @@ FULL TRACEBACK:
                      END OF CRASH REPORT
 ================================================================
 """
+        report = scrub_secrets(report)
         try:
-            from config import config
-            for _k in (config.API_KEYS.values() if isinstance(config.API_KEYS, dict) else []):
-                if _k and _k != "local":
-                    report = report.replace(_k, "[REDACTED_API_KEY]")
-            if config._FALLBACK_API_KEY:
-                report = report.replace(config._FALLBACK_API_KEY, "[REDACTED_API_KEY]")
+            home_str = str(Path.home())
+            if home_str:
+                report = report.replace(home_str, "~")
         except Exception:
             pass
         with open(crash_log_file, "a", encoding="utf-8") as f:

@@ -25,6 +25,8 @@ from engine.win_stealth import (
     get_overlay_alpha,
 )
 from utils.keys import GlobalHotkeyManager, parse_win32_hotkey
+from utils.alerts import StealthToastWindow
+from ui.views.settings import PreferencesView
 
 
 class TestHotkeyParsing(unittest.TestCase):
@@ -34,6 +36,10 @@ class TestHotkeyParsing(unittest.TestCase):
         self.assertEqual(parse_win32_hotkey("Ctrl+Shift+C"), (frozenset({"ctrl", "shift"}), ord("C")))
         self.assertEqual(parse_win32_hotkey("Ctrl+Shift+S"), (frozenset({"ctrl", "shift"}), ord("S")))
         self.assertEqual(parse_win32_hotkey("Ctrl+Shift+D"), (frozenset({"ctrl", "shift"}), ord("D")))
+        self.assertEqual(parse_win32_hotkey("Ctrl+Shift+Up"), (frozenset({"ctrl", "shift"}), 0x26))
+        self.assertEqual(parse_win32_hotkey("Ctrl+Shift+Down"), (frozenset({"ctrl", "shift"}), 0x28))
+        self.assertEqual(parse_win32_hotkey("Ctrl+Shift+Page_Up"), (frozenset({"ctrl", "shift"}), 0x21))
+        self.assertEqual(parse_win32_hotkey("Ctrl+Shift+Page_Down"), (frozenset({"ctrl", "shift"}), 0x22))
         self.assertEqual(parse_win32_hotkey("F8"), (frozenset(), 0x77))
         self.assertEqual(parse_win32_hotkey("F9"), (frozenset(), 0x78))
         self.assertEqual(parse_win32_hotkey("F10"), (frozenset(), 0x79))
@@ -43,6 +49,16 @@ class TestHotkeyParsing(unittest.TestCase):
 
         mgr = GlobalHotkeyManager("F8", lambda: None)
         self.assertEqual(mgr._to_pynput("F8"), "<f8>")
+
+    def test_preferences_shortcut_validation_supports_fn_and_optional(self):
+        self.assertEqual(PreferencesView._shortcut_error("F8", allow_single_fn=True), "")
+        self.assertNotEqual(PreferencesView._shortcut_error("F8", allow_single_fn=False), "")
+        self.assertEqual(PreferencesView._shortcut_error("", allow_empty=True), "")
+        self.assertNotEqual(PreferencesView._shortcut_error("", allow_empty=False), "")
+        self.assertEqual(PreferencesView._shortcut_error("Ctrl+Shift+C"), "")
+        self.assertEqual(PreferencesView._shortcut_error("Ctrl+Shift+Up"), "")
+        self.assertEqual(PreferencesView._shortcut_error("Ctrl+Shift+Down"), "")
+        self.assertNotEqual(PreferencesView._shortcut_error("Ctrl+Shift+A+B"), "")
 
 
 class TestMouseSuppression(unittest.TestCase):
@@ -117,23 +133,28 @@ class TestForegroundGuard(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 HWND style tests require Windows")
 class TestOverlayFocusSafetyWin32(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         try:
-            self.root = tk.Tk()
-            self.root.withdraw()
+            cls.root = tk.Tk()
+            cls.root.withdraw()
         except tk.TclError as e:
-            self.skipTest(f"Tk unavailable: {e}")
-        self.cfg = Config()
-        self.cfg.DISABLE_CAPTURE_PROTECTION = True
-        self.cfg.CODE_CLICK_THROUGH = True
+            raise unittest.SkipTest(f"Tk unavailable: {e}")
 
-    def tearDown(self):
+    @classmethod
+    def tearDownClass(cls):
         try:
-            self.root.destroy()
+            cls.root.destroy()
         except Exception:
             pass
 
-    def test_code_overlay_prewarm_click_through_alpha_and_copy(self):
+    def setUp(self):
+        self.cfg = Config()
+        self.cfg.DISABLE_CAPTURE_PROTECTION = True
+        self.cfg.CODE_CLICK_THROUGH = False
+        self.cfg.CODE_OVERLAY_OPACITY = 0.50
+
+    def test_code_overlay_half_screen_50_alpha_move_resize_and_no_focus(self):
         win = CodeOverlayWindow(self.cfg, parent=self.root)
         try:
             win.prewarm()
@@ -150,15 +171,51 @@ class TestOverlayFocusSafetyWin32(unittest.TestCase):
             self.assertFalse(style & WS_EX_APPWINDOW)
             self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), win._hwnd)
 
-            win.show("def solve():\n    return 42", "python")
+            win.show("\n".join(f"def line_{i}(): return {i}" for i in range(60)), "python", badge_hint="function_only")
             self.root.update()
+            self.assertIn("FUNCTION_ONLY", win._badge.cget("text"))
             self.assertTrue(win.is_visible())
-            self.assertEqual(get_overlay_alpha(win._hwnd), win._alpha_byte())
-            self.assertTrue(ctypes.windll.user32.GetWindowLongW(win._hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
+            self.assertEqual(win._alpha_byte(), 128)
+            self.assertEqual(get_overlay_alpha(win._hwnd), 128)
+            self.assertFalse(ctypes.windll.user32.GetWindowLongW(win._hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
+
+            # Keyboard scroll up/down without focus
+            y0 = win._text.yview()[0]
+            win.scroll_lines(5)
+            self.root.update()
+            self.assertGreater(win._text.yview()[0], y0)
+            win.scroll_lines(-5)
+            self.root.update()
+            self.assertEqual(win._text.yview()[0], y0)
+            self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), win._hwnd)
+
+            # Increase / decrease opacity live without stealing focus
+            self.assertEqual(win.adjust_opacity(0.10), 0.60)
+            self.root.update()
+            self.assertEqual(get_overlay_alpha(win._hwnd), round(0.60 * 255))
+            self.assertEqual(win.adjust_opacity(-0.10), 0.50)
+            self.root.update()
+            self.assertEqual(get_overlay_alpha(win._hwnd), 128)
+            self.assertEqual(win.adjust_opacity(-5.0), 0.20)
+            self.assertEqual(win.adjust_opacity(5.0), 1.00)
+            self.assertEqual(win.adjust_opacity(-0.50), 0.50)
+            self.root.update()
+            self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), win._hwnd)
+
+            # Half-screen width check
+            expected_min_w = max(720, self.root.winfo_screenwidth() // 2)
+            self.assertGreaterEqual(win.root.winfo_width(), expected_min_w)
+
+            # Move & resize without stealing focus
+            win._drag_start(SimpleNamespace(x_root=100, y_root=100))
+            win._drag_move(SimpleNamespace(x_root=160, y_root=140))
+            win._resize_start(SimpleNamespace(x_root=500, y_root=500), axis="xy")
+            win._resize_move(SimpleNamespace(x_root=580, y_root=560), axis="xy")
+            self.root.update()
+            self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), win._hwnd)
 
             self.assertEqual(str(win._copy_btn.cget("takefocus")), "0")
             self.assertEqual(str(win._text.cget("takefocus")), "0")
-            self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), win._hwnd)
 
             win.hide()
             self.root.update()
@@ -170,11 +227,12 @@ class TestOverlayFocusSafetyWin32(unittest.TestCase):
             win.recall()
             self.root.update()
             self.assertTrue(win.is_visible())
-            self.assertEqual(get_overlay_alpha(win._hwnd), win._alpha_byte())
-
-            win.set_click_through(False)
-            self.root.update()
+            self.assertEqual(get_overlay_alpha(win._hwnd), 128)
             self.assertFalse(ctypes.windll.user32.GetWindowLongW(win._hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
+
+            win.set_click_through(True)
+            self.root.update()
+            self.assertTrue(ctypes.windll.user32.GetWindowLongW(win._hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT)
 
             win.copy()
             self.root.update()
@@ -204,6 +262,30 @@ class TestOverlayFocusSafetyWin32(unittest.TestCase):
         txt = tk.Text(self.root)
         bind_no_focus_text(txt)
         self.assertTrue(txt.bind("<Button-1>"))
+
+    def test_stealth_toast_prewarm_show_hide_no_focus(self):
+        toast = StealthToastWindow(self.cfg, parent=self.root)
+        try:
+            toast.prewarm()
+            self.root.update()
+            self.assertTrue(toast._hwnd)
+            self.assertEqual(get_overlay_alpha(toast._hwnd), 0)
+            style = ctypes.windll.user32.GetWindowLongW(toast._hwnd, GWL_EXSTYLE)
+            self.assertTrue(style & WS_EX_NOACTIVATE)
+            self.assertTrue(style & WS_EX_TOOLWINDOW)
+            self.assertTrue(style & WS_EX_TRANSPARENT)
+            self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), toast._hwnd)
+
+            toast.show("Shot 1 captured", level="info", duration_ms=500)
+            self.root.update()
+            self.assertEqual(get_overlay_alpha(toast._hwnd), 195)
+            self.assertNotEqual(ctypes.windll.user32.GetForegroundWindow(), toast._hwnd)
+
+            toast.hide()
+            self.root.update()
+            self.assertEqual(get_overlay_alpha(toast._hwnd), 0)
+        finally:
+            toast.destroy()
 
 
 if __name__ == "__main__":

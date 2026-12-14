@@ -4,6 +4,7 @@ import customtkinter as ctk
 from typing import Callable
 
 from config import config
+from utils.keys import parse_win32_hotkey
 
 logger = logging.getLogger("PreferencesView")
 
@@ -391,6 +392,11 @@ class PreferencesView(ctk.CTkFrame):
         self._ent_dsa_lang.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
         row += 1
 
+        self._ent_dsa_model, row = self._add_entry_row(
+            row, "DSA Coding Model (blank = auto-best):",
+            getattr(config, "DSA_MODEL", ""), "e.g. gemini-2.5-pro (blank = auto)"
+        )
+
         # Code overlay hide/recall shortcut
         ctk.CTkLabel(
             self._grid,
@@ -419,6 +425,96 @@ class PreferencesView(ctk.CTkFrame):
         )
         self._ent_code_clear.insert(0, config.CODE_CLEAR_SHORTCUT)
         self._ent_code_clear.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        row += 1
+
+        self._ent_code_copy, row = self._add_entry_row(
+            row, "Code Copy Shortcut (blank = off):",
+            getattr(config, "CODE_COPY_SHORTCUT", ""), "e.g. Ctrl+Shift+C or F7"
+        )
+        self._ent_dsa_add, row = self._add_entry_row(
+            row, "DSA Add Shot Shortcut (blank = off):",
+            getattr(config, "DSA_ADD_SHORTCUT", ""), "e.g. Ctrl+Shift+S or F8"
+        )
+        self._ent_dsa_solve, row = self._add_entry_row(
+            row, "DSA Solve Shortcut (blank = off):",
+            getattr(config, "DSA_SOLVE_SHORTCUT", ""), "e.g. Ctrl+Shift+D or F9"
+        )
+        self._ent_model_cycle, row = self._add_entry_row(
+            row, "Model Cycle Shortcut (blank = off):",
+            getattr(config, "MODEL_CYCLE_SHORTCUT", ""), "e.g. F10 (optional)"
+        )
+        self._ent_code_opacity, row = self._add_entry_row(
+            row, "Code Overlay Opacity (0.20–1.00):",
+            f"{getattr(config, 'CODE_OVERLAY_OPACITY', 0.50):.2f}", "0.50 = 50% transparent"
+        )
+        self._ent_opacity_up, row = self._add_entry_row(
+            row, "Opacity Up Shortcut (blank = off):",
+            getattr(config, "CODE_OPACITY_UP_SHORTCUT", ""), "e.g. Ctrl+Shift+Up or F11"
+        )
+        self._ent_opacity_down, row = self._add_entry_row(
+            row, "Opacity Down Shortcut (blank = off):",
+            getattr(config, "CODE_OPACITY_DOWN_SHORTCUT", ""), "e.g. Ctrl+Shift+Down or F12"
+        )
+        self._ent_scroll_up, row = self._add_entry_row(
+            row, "Code Scroll Up Shortcut (blank = off):",
+            getattr(config, "CODE_SCROLL_UP_SHORTCUT", ""), "e.g. Ctrl+Shift+Page_Up"
+        )
+        self._ent_scroll_down, row = self._add_entry_row(
+            row, "Code Scroll Down Shortcut (blank = off):",
+            getattr(config, "CODE_SCROLL_DOWN_SHORTCUT", ""), "e.g. Ctrl+Shift+Page_Down"
+        )
+
+        # Mouse side buttons (XButton1 / XButton2)
+        xb_choices = ["off", "dsa_add", "dsa_solve", "cycle_model", "mcq"]
+        ctk.CTkLabel(
+            self._grid,
+            text="Mouse Side Buttons (XButton1 / XButton2):",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        xb_frm = ctk.CTkFrame(self._grid, fg_color="transparent")
+        xb_frm.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        self._opt_xb1 = ctk.CTkOptionMenu(
+            xb_frm, values=xb_choices, fg_color=_COLORS["bg"],
+            button_color=_COLORS["border"], button_hover_color=_COLORS["accent"],
+            height=30, width=130, corner_radius=8
+        )
+        self._opt_xb1.set((getattr(config, "XBUTTON1_ACTION", "") or "off").lower())
+        self._opt_xb1.pack(side="left", padx=(0, 10))
+        self._opt_xb2 = ctk.CTkOptionMenu(
+            xb_frm, values=xb_choices, fg_color=_COLORS["bg"],
+            button_color=_COLORS["border"], button_hover_color=_COLORS["accent"],
+            height=30, width=130, corner_radius=8
+        )
+        self._opt_xb2.set((getattr(config, "XBUTTON2_ACTION", "") or "off").lower())
+        self._opt_xb2.pack(side="left")
+        row += 1
+
+        # Focus-safety switches
+        ctk.CTkLabel(
+            self._grid,
+            text="Focus-Safety Modes:",
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        safe_frm = ctk.CTkFrame(self._grid, fg_color="transparent")
+        safe_frm.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        self._chk_click_through = ctk.CTkCheckBox(
+            safe_frm, text="Click-through code overlay",
+            font=ctk.CTkFont(family="Segoe UI Variable", size=12),
+            fg_color=_COLORS["accent"], hover_color=_COLORS["accent_hover"]
+        )
+        if getattr(config, "CODE_CLICK_THROUGH", False):
+            self._chk_click_through.select()
+        self._chk_click_through.pack(side="left", padx=(0, 16))
+        self._chk_lock_dash = ctk.CTkCheckBox(
+            safe_frm, text="Lock dashboard hotkey while active",
+            font=ctk.CTkFont(family="Segoe UI Variable", size=12),
+            fg_color=_COLORS["accent"], hover_color=_COLORS["accent_hover"]
+        )
+        if getattr(config, "LOCK_DASHBOARD_WHEN_ACTIVE", True):
+            self._chk_lock_dash.select()
+        self._chk_lock_dash.pack(side="left")
         row += 1
 
         # Coordinates setting
@@ -471,6 +567,23 @@ class PreferencesView(ctk.CTkFrame):
             command=self._save_preferences
         )
         btn_save.pack(pady=20, padx=30, fill="x")
+
+    def _add_entry_row(self, row: int, label: str, initial: str, placeholder: str = ""):
+        ctk.CTkLabel(
+            self._grid,
+            text=label,
+            font=ctk.CTkFont(family="Segoe UI Variable", weight="bold", size=12),
+            text_color=_COLORS["text"]
+        ).grid(row=row, column=0, padx=15, pady=12, sticky="w")
+        ent = ctk.CTkEntry(
+            self._grid, font=ctk.CTkFont(family="Consolas"),
+            placeholder_text=placeholder,
+            fg_color=_COLORS["bg"], border_color=_COLORS["border"], height=32, corner_radius=8
+        )
+        if initial:
+            ent.insert(0, initial)
+        ent.grid(row=row, column=1, padx=15, pady=12, sticky="ew")
+        return ent, row + 1
 
     def _on_redefine_clicked(self) -> None:
         if self.on_select_region:
@@ -538,42 +651,60 @@ class PreferencesView(ctk.CTkFrame):
         self._lbl_status.configure(text=text, text_color=color)
 
     @staticmethod
-    def _shortcut_error(shortcut: str) -> str:
+    def _shortcut_error(shortcut: str, allow_empty: bool = False, allow_single_fn: bool = True) -> str:
         """Returns a human error string if the shortcut is invalid, else ''."""
         if not shortcut:
-            return "Shortcut cannot be empty."
+            return "" if allow_empty else "Shortcut cannot be empty."
         parts = [p.strip().lower() for p in shortcut.split('+') if p.strip()]
-        if len(parts) < 2:
-            return "Shortcut must contain at least one modifier key (Ctrl, Shift, or Alt)."
-        modifiers = {'ctrl', 'shift', 'alt'}
-        if not any(p in modifiers for p in parts):
-            return "Shortcut must include at least one modifier key (Ctrl, Shift, or Alt)."
+        modifiers = {'ctrl', 'control', 'shift', 'alt'}
+        if len(parts) == 1 and allow_single_fn and parts[0] in {f"f{i}" for i in range(1, 13)}:
+            return ""
+        if len(parts) < 2 or not any(p in modifiers for p in parts):
+            return "Use a modifier + key (e.g. Ctrl+Shift+H) or a function key (F1–F12)."
         non_modifiers = [p for p in parts if p not in modifiers]
         if len(non_modifiers) == 0:
-            return "Shortcut must end with a non-modifier key (e.g. S, K, F1)."
+            return "Shortcut must end with a non-modifier key (e.g. S, K, F8)."
         if len(non_modifiers) > 1:
             return "Shortcut can only have one non-modifier key."
+        if parse_win32_hotkey(shortcut) is None:
+            return f"Unsupported key '{non_modifiers[0]}'."
         return ""
 
     def _save_preferences(self) -> None:
         try:
             shortcut = self._ent_shortcut.get().strip()
-            err = self._shortcut_error(shortcut)
+            err = self._shortcut_error(shortcut, allow_empty=False, allow_single_fn=False)
             if err:
                 self._set_status(f"Global shortcut: {err}")
                 return
 
             code_hide = self._ent_code_hide.get().strip()
-            err = self._shortcut_error(code_hide)
+            err = self._shortcut_error(code_hide, allow_empty=False, allow_single_fn=True)
             if err:
                 self._set_status(f"Code hide/recall shortcut: {err}")
                 return
 
             code_clear = self._ent_code_clear.get().strip()
-            err = self._shortcut_error(code_clear)
+            err = self._shortcut_error(code_clear, allow_empty=False, allow_single_fn=True)
             if err:
                 self._set_status(f"Code clear shortcut: {err}")
                 return
+
+            optional_shortcuts = [
+                ("Code copy shortcut", self._ent_code_copy.get().strip()),
+                ("DSA add shot shortcut", self._ent_dsa_add.get().strip()),
+                ("DSA solve shortcut", self._ent_dsa_solve.get().strip()),
+                ("Model cycle shortcut", self._ent_model_cycle.get().strip()),
+                ("Opacity up shortcut", self._ent_opacity_up.get().strip()),
+                ("Opacity down shortcut", self._ent_opacity_down.get().strip()),
+                ("Scroll up shortcut", self._ent_scroll_up.get().strip()),
+                ("Scroll down shortcut", self._ent_scroll_down.get().strip()),
+            ]
+            for label, val in optional_shortcuts:
+                err = self._shortcut_error(val, allow_empty=True, allow_single_fn=True)
+                if err:
+                    self._set_status(f"{label}: {err}")
+                    return
 
             dsa_lang = self._ent_dsa_lang.get().strip()
             if not dsa_lang:
@@ -615,8 +746,28 @@ class PreferencesView(ctk.CTkFrame):
             config.TRIPLE_TAP_WINDOW = float(self._ent_tap.get().strip())
             config.GLOBAL_SHORTCUT = shortcut
             config.DEFAULT_DSA_LANGUAGE = dsa_lang
+            config.DSA_MODEL = self._ent_dsa_model.get().strip()
             config.CODE_HIDE_SHORTCUT = code_hide
             config.CODE_CLEAR_SHORTCUT = code_clear
+            config.CODE_COPY_SHORTCUT = optional_shortcuts[0][1]
+            config.DSA_ADD_SHORTCUT = optional_shortcuts[1][1]
+            config.DSA_SOLVE_SHORTCUT = optional_shortcuts[2][1]
+            config.MODEL_CYCLE_SHORTCUT = optional_shortcuts[3][1]
+            config.CODE_OPACITY_UP_SHORTCUT = optional_shortcuts[4][1]
+            config.CODE_OPACITY_DOWN_SHORTCUT = optional_shortcuts[5][1]
+            config.CODE_SCROLL_UP_SHORTCUT = optional_shortcuts[6][1]
+            config.CODE_SCROLL_DOWN_SHORTCUT = optional_shortcuts[7][1]
+            xb1 = self._opt_xb1.get().strip().lower()
+            xb2 = self._opt_xb2.get().strip().lower()
+            config.XBUTTON1_ACTION = "" if xb1 == "off" else xb1
+            config.XBUTTON2_ACTION = "" if xb2 == "off" else xb2
+            code_opacity = float(self._ent_code_opacity.get().strip())
+            if not (0.20 <= code_opacity <= 1.00):
+                self._set_status("Code overlay opacity must be between 0.20 and 1.00.")
+                return
+            config.CODE_OVERLAY_OPACITY = round(code_opacity, 2)
+            config.CODE_CLICK_THROUGH = bool(self._chk_click_through.get())
+            config.LOCK_DASHBOARD_WHEN_ACTIVE = bool(self._chk_lock_dash.get())
 
             config.save_to_disk()
             if self.on_shortcut_changed:

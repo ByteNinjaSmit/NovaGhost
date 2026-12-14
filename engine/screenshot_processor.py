@@ -60,6 +60,29 @@ class ScreenshotProcessor:
         return enhanced
 
     @classmethod
+    def enhance_for_code(cls, image: Image.Image) -> Image.Image:
+        """
+        Prepares code/problem screenshots for vision OCR: preserves tiny test fixtures,
+        upsacles small text regions cleanly, and applies gentle sharpness/contrast.
+        """
+        if image is None:
+            return image
+        w, h = image.size
+        if w < 32 or h < 32:
+            return image
+
+        out = image.copy()
+        if out.mode != "RGB":
+            out = out.convert("RGB")
+        if w < 1100:
+            scale = min(2.0, 1400.0 / max(w, 1))
+            if scale > 1.05:
+                out = out.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+        out = ImageEnhance.Contrast(out).enhance(1.15)
+        out = ImageEnhance.Sharpness(out).enhance(1.25)
+        return out
+
+    @classmethod
     def assess_image_quality(cls, image: Image.Image) -> Dict[str, Any]:
         """
         Analyzes image for potential issues: blur, extreme low resolution, or cutoff.
